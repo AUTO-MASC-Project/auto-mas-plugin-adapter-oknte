@@ -9,12 +9,12 @@ import type { Field, Input } from '@auto-mas/plugin-sdk/server/ui'
 
 type LogFiles = {
   directory: string
-  filenames: RegExp
+  filenames: Pick<RegExp, 'test'>
 }
 
 type NativeLogs = LogFiles & {
-  success: RegExp
-  failure?: RegExp
+  success: Pick<RegExp, 'test'>
+  failure?: Pick<RegExp, 'test'>
   terminal?: RegExp
   successClearsFailure?: boolean
   closeOnCompletion?: boolean

@@ -1,6 +1,6 @@
-import { join } from 'node:path'
-import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
-import type { Input } from '@auto-mas/plugin-sdk/server/ui'
+import { basename, dirname, isAbsolute, join } from 'node:path'
+import { textList, type AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
+import type { Field, Input } from '@auto-mas/plugin-sdk/server/ui'
 import { executableField, existingPath, nativeAdapter, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from '../../shared/game-plugins/native-config.ts'
 import { oknteEditorComponents, selectOkNteConfiguration } from './oknte-settings.ts'
@@ -22,17 +22,47 @@ function accountTask(account: Input) {
   return { task, exitOnFinish: account.exitOnFinish !== false }
 }
 
-async function oknteLaunch(config: Input, account: Input = {}) {
+function markerField(label: string, key: string): Field[] {
+  return [{ key: `${key}Markers`, label, hint: '补充上游日志判定。关键字模式用 | 分隔多项。' },
+    { key: `${key}MarkerMode`, label: `${label}匹配方式`, kind: 'select', options: [
+      { value: 'split', label: '关键字' }, { value: 'regex', label: '正则表达式' },
+    ], default: 'split' }]
+}
+
+function matchMarkers(config: Input, type: 'success' | 'error', builtIn: RegExp) {
+  const marker = optionalText(config, `${type}Markers`)
+  const mode = optionalText(config, `${type}MarkerMode`) || 'split'
+  if (!marker) return builtIn
+  if (mode === 'split') {
+    const items = marker.split('|').map(value => value.trim()).filter(Boolean)
+    return { test: (line: string) => builtIn.test(line) || items.some(item => line.includes(item)) }
+  }
+  if (mode !== 'regex') throw new Error('请选择有效的日志匹配方式')
+  try {
+    const pattern = new RegExp(marker, 'u')
+    return { test: (line: string) => builtIn.test(line) || pattern.test(line) }
+  } catch (error) {
+    throw new Error(`${type === 'success' ? '成功' : '失败'}日志正则表达式无效`, { cause: error })
+  }
+}
+
+export async function oknteLaunch(config: Input, account: Input = {}) {
   const { task, exitOnFinish } = accountTask(account)
   const command = requiredText(config, 'command', 'OK-NTE 独立本体')
   const cwd = requiredText(config, 'installRoot', 'OK-NTE 独立本体目录')
   await existingPath(join(cwd, '_internal'), 'OK-NTE 独立本体的 _internal 目录', true)
-  return { command, cwd, args: ['-t', task.cli, ...(exitOnFinish ? ['-e'] : [])], logs: {
-    directory: join(cwd, 'logs'), filenames: /^ok-script\.log$/u,
-    success: exitOnFinish ? /Successfully Executed Task, Exiting Game and App!/u
-      : /Successfully Executed Task|任务执行完成|\btask completed\b/iu,
+  const logPath = optionalText(config, 'logPath')
+  if (logPath && !isAbsolute(logPath)) throw new Error('OK-NTE 日志文件须为绝对路径')
+  const logFile = logPath ? basename(logPath).toLowerCase() : 'ok-script.log'
+  if (!logFile) throw new Error('请选择 OK-NTE 日志文件')
+  const extraArgs = textList(config.extraArgs)
+  if (extraArgs.some(arg => arg.includes('\u0000'))) throw new Error('启动参数不能包含空字符')
+  return { command, cwd, args: ['-t', task.cli, ...(exitOnFinish ? ['-e'] : []), ...extraArgs], logs: {
+    directory: logPath ? dirname(logPath) : join(cwd, 'logs'), filenames: { test: (name: string) => name.toLowerCase() === logFile },
+    success: matchMarkers(config, 'success', exitOnFinish ? /Successfully Executed Task, Exiting Game and App!/u
+      : /Successfully Executed Task|任务执行完成|\btask completed\b/iu),
     closeOnCompletion: !exitOnFinish,
-    failure: /Start task failed:|(?:\b\w+:)?info_set 错误(?=\s|$)/u,
+    failure: matchMarkers(config, 'error', /Start task failed:|(?:\b\w+:)?info_set 错误(?=\s|$)/u),
   } }
 }
 
@@ -47,7 +77,13 @@ export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
   description: '用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。',
   hostedAccountFields: ['taskIndex'],
-  scriptFields: [executableField('独立本体 ok-nte.exe（同目录有 _internal）')],
+  scriptFields: [
+    executableField('独立本体 ok-nte.exe（同目录有 _internal）'),
+    { key: 'extraArgs', label: '额外启动参数', kind: 'textarea', hint: '填写 JSON 字符串数组，每项作为单独的参数追加。' },
+    { key: 'logPath', label: '日志文件覆盖', kind: 'hostpath', hint: '留空时读取安装目录下的 logs/ok-script.log。' },
+    ...markerField('成功日志', 'success'),
+    ...markerField('失败日志', 'error'),
+  ],
   accountFields: [
     { key: 'taskIndex', label: '本账号执行的任务', kind: 'select', options: tasks.map(({ value, label }) => ({ value, label })), default: '2' },
     { key: 'exitOnFinish', label: '任务结束后关闭游戏并退出', kind: 'boolean', default: true },
@@ -55,7 +91,8 @@ export const oknte: AdapterSpec = {
   validateAccount(_script, account) { accountTask(account) },
   detailComponents: script => [...oknteEditorComponents(script), ...nativeConfigurationComponents('oknte', script)],
   prepare: async input => {
-    const config = await prepareExecutable(input, 'OK-NTE 独立本体', ['ok-nte.exe'])
+    const paths = await prepareExecutable(input, 'OK-NTE 独立本体', ['ok-nte.exe'])
+    const config = { ...input, ...paths, extraArgs: textList(input.extraArgs) }
     await oknteLaunch(config)
     return config
   },
