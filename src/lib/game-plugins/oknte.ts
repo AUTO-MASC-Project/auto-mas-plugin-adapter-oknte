@@ -3,6 +3,7 @@ import type { AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { executableField, existingPath, nativeAdapter, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from '../../shared/game-plugins/native-config.ts'
+import { oknteEditorComponents, selectOkNteConfiguration } from './oknte-settings.ts'
 
 const tasks = [
   ['1', '启动游戏', '1'], ['2', '日常任务', '2'], ['3', '自动钓鱼', 'FishingTask'],
@@ -35,11 +36,11 @@ async function oknteLaunch(config: Input, account: Input = {}) {
   } }
 }
 
-export async function oknteNativeConfiguration(input: Input): Promise<NativeConfigurationSource> {
+export async function oknteNativeConfiguration(input: Input, editor: Input = {}): Promise<NativeConfigurationSource> {
   const { command, installRoot } = await prepareExecutable(input, 'OK-NTE 独立本体', ['ok-nte.exe'])
   await oknteLaunch({ command, installRoot })
   // Standalone config_folder is relative to the same directory as its direct entry.
-  return { root: installRoot, directory: join(installRoot, 'configs'), command }
+  return selectOkNteConfiguration({ root: installRoot, directory: join(installRoot, 'configs'), command }, editor)
 }
 
 export const oknte: AdapterSpec = {
@@ -52,7 +53,7 @@ export const oknte: AdapterSpec = {
     { key: 'exitOnFinish', label: '任务结束后关闭游戏并退出', kind: 'boolean', default: true },
   ],
   validateAccount(_script, account) { accountTask(account) },
-  detailComponents: script => nativeConfigurationComponents('oknte', script),
+  detailComponents: script => [...oknteEditorComponents(script), ...nativeConfigurationComponents('oknte', script)],
   prepare: async input => {
     const config = await prepareExecutable(input, 'OK-NTE 独立本体', ['ok-nte.exe'])
     await oknteLaunch(config)
