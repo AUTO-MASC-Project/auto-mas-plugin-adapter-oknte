@@ -9,14 +9,14 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-adapter-oknte@workspace:."
   dependencies:
-    "@auto-mas/plugin-sdk": "npm:0.1.0"
+    "@auto-mas/plugin-sdk": "npm:0.1.1"
     "@types/node": "npm:24.19.2"
     cordis: "npm:4.0.0-rc.13"
     jsonc-parser: "npm:3.3.1"
     schemastery: "npm:3.18.0"
     typescript: "npm:6.0.2"
   peerDependencies:
-    "@auto-mas/plugin-sdk": ~0.1.0
+    "@auto-mas/plugin-sdk": ~0.1.1
     "@auto-mas/runtime": ^0.11.1
   peerDependenciesMeta:
     "@auto-mas/runtime":
@@ -24,9 +24,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/plugin-sdk@npm:0.1.0":
-  version: 0.1.0
-  resolution: "@auto-mas/plugin-sdk@npm:0.1.0"
+"@auto-mas/plugin-sdk@npm:0.1.1":
+  version: 0.1.1
+  resolution: "@auto-mas/plugin-sdk@npm:0.1.1"
   dependencies:
     tar: "npm:7.5.23"
   peerDependencies:
@@ -45,7 +45,7 @@ __metadata:
       optional: true
     vue:
       optional: true
-  checksum: 10c0/cdb08f259e24aa9b9c8c0d709298200648b9a1b8a42c1fd60bf7241c8a37ad58b190b67c315e78593a7d5379eef3ac1fb4b30fe5290b5b73122a0e1937c287cb
+  checksum: 10c0/127bc3b2b643f80b672b137f8fd492bad40cdf2ed01520f6b1a3ccf215c87e3b4bf71419c3b15a834dbe13770a821fdd83400be53964018a40b2a98e950febab
   languageName: node
   linkType: hard
 
