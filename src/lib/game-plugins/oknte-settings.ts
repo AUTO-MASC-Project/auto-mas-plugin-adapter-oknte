@@ -31,7 +31,7 @@ function isRecord(value: unknown): value is Input { return Boolean(value) && typ
 function isRoutine(value: unknown): value is Routine {
   return isRecord(value) && typeof value.id === 'string' && typeof value.enabled === 'boolean'
 }
-function isTaskFile(name: string) {
+export function isTaskFile(name: string) {
   const key = name.toLowerCase()
   return /^[^./\\:*?"<>|\u0000-\u001f][^/\\:*?"<>|\u0000-\u001f]*\.json$/iu.test(name) && name.trim() === name && name.length <= 160
     && !confidential.test(name) && !framework.has(key) && !key.endsWith('tab.json') && !key.startsWith('tasks_page_')

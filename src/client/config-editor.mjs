@@ -15,7 +15,7 @@ export function mount(element, initial) {
   function update(next) {
     context = next
     const file = next.inputs?.configFile
-    const key = file && next.scriptId ? JSON.stringify([next.scriptId, file]) : ''
+    const key = file && next.scriptId ? JSON.stringify([next.scriptId, file, next.inputs?.configTarget ?? '']) : ''
     if (key === selected) return
     selected = key
     load()
@@ -36,7 +36,8 @@ export function mount(element, initial) {
     try {
       const response = await fetch('/api/ui/v1/query', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: current.signal,
-        body: JSON.stringify({ id: 'oknte.native.task-fields', input: { scriptId: context.scriptId, configFile: context.inputs.configFile } }),
+        body: JSON.stringify({ id: context.inputs.configTarget ? 'oknte.config.fields' : 'oknte.native.task-fields',
+          input: { scriptId: context.scriptId, configFile: context.inputs.configFile, configTarget: context.inputs.configTarget } }),
       })
       const result = await response.json()
       if (current.signal.aborted) return

@@ -152,17 +152,20 @@ async function followLogs(spec: LogFiles, consume: (line: string) => void) {
 export type NativeObservation = {
   consume(line: string, source: 'process' | 'file'): void
   readonly complete: boolean
+  /** A fatal line was seen: stop the process now instead of waiting for it or for the host timeout. */
+  readonly failed?: boolean
   finish(processError?: unknown): void
 }
 
 export async function runObservedProcess(script: Script, options: RunOptions, files: LogFiles, observation: NativeObservation, closeOnCompletion = false) {
   let completedAt: number | undefined
   const completion = new AbortController()
-  const signal = closeOnCompletion ? AbortSignal.any([options.signal, completion.signal]) : options.signal
+  const signal = AbortSignal.any([options.signal, completion.signal])
   const consume = (line: string, source: 'process' | 'file') => {
     options.log(line)
     observation.consume(line, source)
     if (observation.complete) completedAt ??= Date.now()
+    if (observation.failed && !completion.signal.aborted) completion.abort(new Error('上游任务已失败'))
   }
   const scan = await followLogs(files, line => consume(line, 'file'))
   let pending: Promise<void> | undefined
