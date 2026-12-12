@@ -1,6 +1,6 @@
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { textList, type AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
-import type { Field, Input } from '@auto-mas/plugin-sdk/server/ui'
+import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import { executableField, existingPath, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from '../../shared/game-plugins/native-config.ts'
 import { oknteEditorComponents, selectOkNteConfiguration } from './oknte-settings.ts'
@@ -35,9 +35,12 @@ function accountTask(account: Input) {
   return { task, exitOnFinish: account.exitOnFinish !== false }
 }
 
+const markerSection = '日志判定'
+const gameSection = '游戏启动'
+
 function markerField(label: string, key: string): Field[] {
-  return [{ key: `${key}Markers`, label, hint: '补充上游日志判定。关键字模式用 | 分隔多项。' },
-    { key: `${key}MarkerMode`, label: `${label}匹配方式`, kind: 'select', options: [
+  return [{ key: `${key}Markers`, label, section: markerSection, hint: '补充内置判定，关键字模式用 | 分隔多项。' },
+    { key: `${key}MarkerMode`, label: `${label}匹配方式`, kind: 'select', section: markerSection, options: [
       { value: 'split', label: '关键字' }, { value: 'regex', label: '正则表达式' },
     ], default: 'split' }]
 }
@@ -116,14 +119,21 @@ export const oknte: AdapterSpec = {
     { key: 'logPath', label: '日志文件覆盖', kind: 'hostpath', hint: '留空时读取安装目录下的 logs/ok-script.log。' },
     ...markerField('成功日志', 'success'),
     ...markerField('失败日志', 'error'),
-    { key: 'gameLaunch', label: '任务前由 MAS 静默启动游戏', kind: 'boolean', default: false,
-      hint: '用启动器 /autoplay 拉起游戏并等待窗口出现；游戏已在运行时跳过。仅 Windows。启动器界面点击、强制切号和维护检测依赖屏幕 OCR，未移植。' },
-    { key: 'gameLauncher', label: '异环启动器 exe', kind: 'hostpath', visibleWhen: { key: 'gameLaunch', equals: true }, hint: 'NTELauncher 目录下的启动器，不要选 HTGame.exe。' },
-    { key: 'gameArgs', label: '游戏启动参数', kind: 'textarea', visibleWhen: { key: 'gameLaunch', equals: true }, hint: '填写 JSON 字符串数组或每行一项。' },
-    { key: 'gameWaitSeconds', label: '游戏窗口出现后的等待秒数', kind: 'number', default: 60, visibleWhen: { key: 'gameLaunch', equals: true } },
-    { key: 'gameCloseOnFinish', label: '任务后关闭游戏', kind: 'boolean', default: true, visibleWhen: { key: 'gameLaunch', equals: true } },
-    { key: 'gameForceClose', label: '游戏未自行退出时强制关闭游戏与启动器', kind: 'boolean', default: false, visibleWhen: { key: 'gameLaunch', equals: true } },
+    ...([
+      { key: 'gameLaunch', label: '任务前由 MAS 静默启动游戏', kind: 'boolean', default: false,
+        hint: '用启动器 /autoplay 拉起游戏并等待窗口，游戏已运行时跳过。不含启动器界面点击、强制切号和维护检测。' },
+      { key: 'gameLauncher', label: '异环启动器 exe', kind: 'hostpath', visibleWhen: { key: 'gameLaunch', equals: true }, hint: 'NTELauncher 目录下的启动器，不要选 HTGame.exe。' },
+      { key: 'gameArgs', label: '游戏启动参数', kind: 'textarea', visibleWhen: { key: 'gameLaunch', equals: true }, hint: '填写 JSON 字符串数组或每行一项。' },
+      { key: 'gameWaitSeconds', label: '游戏窗口出现后的等待秒数', kind: 'number', default: 60, visibleWhen: { key: 'gameLaunch', equals: true } },
+      { key: 'gameCloseOnFinish', label: '任务后关闭游戏', kind: 'boolean', default: true, visibleWhen: { key: 'gameLaunch', equals: true } },
+      { key: 'gameForceClose', label: '游戏未自行退出时强制关闭游戏与启动器', kind: 'boolean', default: false, visibleWhen: { key: 'gameLaunch', equals: true } },
+    ] satisfies Field[]).map(field => ({ ...field, section: gameSection })),
   ],
+  scriptSections: [
+    { title: '专项配置', description: 'OK-NTE 独立本体的路径、启动参数和日志位置。' },
+    { title: markerSection, description: '在内置成功与失败判定之外追加日志匹配。', collapsed: true },
+    { title: gameSection, description: '由 MAS 通过启动器拉起异环；关闭时由 OK-NTE 自行处理游戏。' },
+  ] satisfies FormSection[],
   accountFields: [
     { key: 'taskIndex', label: '本账号执行的任务', kind: 'select', options: tasks.map(({ value, label }) => ({ value, label })), default: '2' },
     { key: 'exitOnFinish', label: '任务结束后关闭游戏并退出', kind: 'boolean', default: true },
