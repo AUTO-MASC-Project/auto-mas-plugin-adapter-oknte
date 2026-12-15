@@ -1,7 +1,7 @@
 import { adapterFeature } from '@auto-mas/plugin-sdk/server/adapters'
 import { pluginFiles } from '@auto-mas/plugin-sdk/server/files'
 import type { FeatureRuntime } from '@auto-mas/plugin-sdk/server/features'
-import { registerNativeConfiguration } from './shared/game-plugins/native-config.ts'
+import { registerNativeConfiguration } from '@auto-mas/plugin-sdk/server/native-config'
 import { oknte, oknteNativeConfiguration } from './lib/game-plugins/oknte.ts'
 import { copyDirectory } from './lib/game-plugins/oknte-config.ts'
 import { runtime } from './lib/game-plugins/oknte-run.ts'

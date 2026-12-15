@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from 'cordis'
 import type { Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
-import type { Component, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
-import { readNativeConfigurationFile, type NativeConfigurationSource } from '../../shared/game-plugins/native-config.ts'
+import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
+import { readNativeConfigurationFile, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
 import { requiredText } from '../../shared/game-plugins/native.ts'
 
 const framework = new Set(['_ok.json', 'app launcher.json', 'background audio routing.json', 'devices.json',
@@ -100,11 +100,11 @@ export function selectOkNteConfiguration(source: NativeConfigurationSource, inpu
 
 export function oknteEditorComponents(script: Script): Component[] {
   const fixed = { scriptId: script.id }
-  const file = { key: 'configFile', label: '任务配置', kind: 'select', source: 'oknte.native.task-configs', sourceBy: 'scriptId', required: true }
+  const file: Field = { key: 'configFile', label: '任务配置', kind: 'select', source: 'oknte.native.task-configs', sourceBy: 'scriptId', required: true }
   return [{ type: 'form', title: '编辑 OK-NTE 任务配置', action: 'oknte.native.edit', fixed, result: true,
     fields: [
       file,
-      { key: 'configPatch', label: '配置项', kind: 'oknte-config-editor', sourceBy: 'configFile', required: true,
+      { key: 'configPatch', label: '配置项', kind: 'textarea', editor: 'oknte-config-editor', maxLength: 256 * 1024, sourceBy: 'configFile', required: true,
         hint: '保存会更新这个安装目录的原生配置，并创建文件备份。' },
       { key: 'confirmed', label: '确认保存所选原生配置', kind: 'boolean' },
     ], submitLabel: '保存任务配置' },
@@ -119,7 +119,7 @@ export function registerOkNteEditor(ctx: Context, getSource: (input: Input) => P
     const ui = scope.get('mas.ui') as UiRegistry
     const scripts = scope.get('mas.scripts') as ScriptManager
     const clientRoot = fileURLToPath(new URL('../../client/', import.meta.url))
-    ui.client(scope, 'builtin:field.oknte-config-editor', { root: clientRoot, entry: 'config-editor.mjs' })
+    ui.fieldEditor(scope, 'oknte-config-editor', { root: clientRoot, entry: 'config-editor.mjs' })
     async function source(input: Input) {
       const script = scripts.get(requiredText(input, 'scriptId', '托管 ID'))
       if (!script || script.adapter !== 'oknte') throw new Error('未找到对应的 OK-NTE 托管')

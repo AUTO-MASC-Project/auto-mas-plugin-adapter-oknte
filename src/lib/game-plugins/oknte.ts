@@ -2,7 +2,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { textList, type AdapterSpec, type IdleCheck } from '@auto-mas/plugin-sdk/server/adapters'
 import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import { executableField, existingPath, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
-import { nativeConfigurationComponents, type NativeConfigurationSource } from '../../shared/game-plugins/native-config.ts'
+import { nativeConfigurationComponents, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
 import { oknteEditorComponents, selectOkNteConfiguration } from './oknte-settings.ts'
 import { oknteConfigurationComponents, plans } from './oknte-ui.ts'
 import { builtinSuccess, defaultFailure, observeLog, parseTaskLog } from './oknte-log.ts'
@@ -121,6 +121,8 @@ const idle: IdleCheck = async files => {
 export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
   isolation: { mode: 'managed', idle },
+  exceptions: [{ kind: 'ui.editor', summary: 'OK-NTE 任务配置项由插件自带的编辑器编辑',
+    reason: '配置项按所选的 OK-NTE 原生配置文件动态生成，声明式字段无法预先列出。', scope: ['configPatch'] }],
   description: '用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。',
   hostedAccountFields: ['taskIndex'],
   scriptFields: [
@@ -134,7 +136,7 @@ export const oknte: AdapterSpec = {
         hint: '用启动器 /autoplay 拉起游戏并等待窗口，游戏已运行时跳过。不含启动器界面点击、强制切号和维护检测。' },
       { key: 'gameLauncher', label: '异环启动器 exe', kind: 'hostpath', visibleWhen: { key: 'gameLaunch', equals: true }, hint: 'NTELauncher 目录下的启动器，不要选 HTGame.exe。' },
       { key: 'gameArgs', label: '游戏启动参数', kind: 'textarea', visibleWhen: { key: 'gameLaunch', equals: true }, hint: '填写 JSON 字符串数组或每行一项。' },
-      { key: 'gameWaitSeconds', label: '游戏窗口出现后的等待秒数', kind: 'number', default: 60, visibleWhen: { key: 'gameLaunch', equals: true } },
+      { key: 'gameWaitSeconds', label: '游戏窗口出现后的等待秒数', kind: 'number', default: 60, min: 1, max: 600, step: 1, visibleWhen: { key: 'gameLaunch', equals: true } },
       { key: 'gameCloseOnFinish', label: '任务后关闭游戏', kind: 'boolean', default: true, visibleWhen: { key: 'gameLaunch', equals: true } },
       { key: 'gameForceClose', label: '游戏未自行退出时强制关闭游戏与启动器', kind: 'boolean', default: false, visibleWhen: { key: 'gameLaunch', equals: true } },
     ] satisfies Field[]).map(field => ({ ...field, section: gameSection })),
