@@ -1,12 +1,12 @@
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { textList, type AdapterSpec, type IdleCheck } from '@auto-mas/plugin-sdk/server/adapters'
+import { textList, type AdapterSpec, type AdapterTargets, type IdleCheck } from '@auto-mas/plugin-sdk/server/adapters'
 import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import { executableField, existingPath, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
 import { oknteEditorComponents, selectOkNteConfiguration } from './oknte-settings.ts'
 import { oknteConfigurationComponents, plans } from './oknte-ui.ts'
 import { builtinSuccess, defaultFailure, observeLog, parseTaskLog } from './oknte-log.ts'
-import { runningUnder, validateLauncher, type GameSettings } from './oknte-game.ts'
+import { gameExitSeconds, gameProcess, runningUnder, stopLaunchers, validateGame } from './oknte-game.ts'
 import { oknteRun } from './oknte-run.ts'
 
 const tasks = [
@@ -36,7 +36,6 @@ function accountTask(account: Input) {
 }
 
 const markerSection = '日志判定'
-const gameSection = '游戏启动'
 
 function markerField(label: string, key: string): Field[] {
   return [{ key: `${key}Markers`, label, section: markerSection, hint: '补充内置判定，关键字模式用 | 分隔多项。' },
@@ -62,28 +61,8 @@ function matchMarkers(config: Input, type: 'success' | 'error', builtIn: RegExp)
   }
 }
 
-function number(config: Input, key: string, fallback: number, min: number, max: number) {
-  const raw = config[key]
-  if (raw === undefined || raw === null || raw === '') return fallback
-  const value = typeof raw === 'string' ? Number(raw) : raw
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new Error(`${key} 需要在 ${min} 到 ${max} 之间`)
-  return value
-}
-
-export function gameSettings(config: Input): GameSettings | undefined {
-  if (config.gameLaunch !== true) return undefined
-  if (process.platform !== 'win32') throw new Error('由 MAS 启动异环游戏仅支持 Windows')
-  const launcher = requiredText(config, 'gameLauncher', '异环启动器')
-  validateLauncher(launcher)
-  const args = textList(config.gameArgs)
-  if (args.some(arg => arg.includes('\u0000'))) throw new Error('游戏启动参数不能包含空字符')
-  return { launch: true, launcher, waitSeconds: number(config, 'gameWaitSeconds', 60, 1, 600), arguments: args, closeOnFinish: config.gameCloseOnFinish !== false }
-}
-
 export async function oknteLaunch(config: Input, account: Input = {}) {
   const { task, exitOnFinish } = accountTask(account)
-  const game = gameSettings(config)
-  if (config.gameForceClose !== undefined && typeof config.gameForceClose !== 'boolean') throw new Error('强制关闭选项无效')
   const command = requiredText(config, 'command', 'OK-NTE 独立本体')
   const cwd = requiredText(config, 'installRoot', 'OK-NTE 独立本体目录')
   await existingPath(join(cwd, '_internal'), 'OK-NTE 独立本体的 _internal 目录', true)
@@ -93,7 +72,7 @@ export async function oknteLaunch(config: Input, account: Input = {}) {
   if (!logFile) throw new Error('请选择 OK-NTE 日志文件')
   const extraArgs = textList(config.extraArgs)
   if (extraArgs.some(arg => arg.includes('\u0000'))) throw new Error('启动参数不能包含空字符')
-  return { task: task.value, exitOnFinish, game, forceClose: config.gameForceClose === true, command, cwd, args: ['-t', task.cli, ...(exitOnFinish ? ['-e'] : []), ...extraArgs], logs: {
+  return { task: task.value, exitOnFinish, command, cwd, args: ['-t', task.cli, ...(exitOnFinish ? ['-e'] : []), ...extraArgs], logs: {
     directory: logPath ? dirname(logPath) : join(cwd, 'logs'), filenames: { test: (name: string) => name.toLowerCase() === logFile },
     success: matchMarkers(config, 'success', exitOnFinish ? /Successfully Executed Task, Exiting Game and App!/u
       : builtinSuccess),
@@ -118,12 +97,31 @@ const idle: IdleCheck = async files => {
   return true
 }
 
+/**
+ * The host starts 异环 through the launcher: the game profile's 启动程序 is the launcher and 游戏进程 is HTGame.exe.
+ * Without a selected game OK-NTE starts the game by itself.
+ */
+const targets: AdapterTargets = {
+  supports: [{ kind: 'pc' }, { kind: 'other', note: '由 OK-NTE 自行启动游戏' }],
+  // OK-NTE needs the game window; the original waited for it before starting.
+  window: () => true,
+  // Only `-e` (exitOnFinish) makes OK-NTE quit the game by itself.
+  exitGraceSeconds: script => (script.accountConfig as Input | undefined)?.exitOnFinish !== false ? gameExitSeconds : 0,
+  async beforeLaunch(plan, options) {
+    if (!plan.game) return
+    const launcher = validateGame(plan.game)
+    if (process.platform === 'win32') await stopLaunchers(launcher, options.signal, options.log)
+    const args = plan.game.args ?? []
+    return { args: args.some(arg => arg.toLowerCase() === '/autoplay') ? args : ['/autoplay', ...args] }
+  },
+}
+
 export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
-  isolation: { mode: 'managed', idle },
+  isolation: { mode: 'managed', idle }, targets,
   exceptions: [{ kind: 'ui.editor', summary: 'OK-NTE 任务配置项由插件自带的编辑器编辑',
     reason: '配置项按所选的 OK-NTE 原生配置文件动态生成，声明式字段无法预先列出。', scope: ['configPatch'] }],
-  description: '用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。',
+  description: `用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。由 MAS 启动游戏时，请新建桌面游戏配置：启动程序选择 NTELauncher 下的启动器，游戏进程填写 ${gameProcess}，「就绪后等待」建议设为 60 秒；MAS 会先关闭常驻启动器，再带 /autoplay 静默拉起。`,
   hostedAccountFields: ['taskIndex'],
   scriptFields: [
     executableField('独立本体 ok-nte.exe（同目录有 _internal）'),
@@ -131,20 +129,10 @@ export const oknte: AdapterSpec = {
     { key: 'logPath', label: '日志文件覆盖', kind: 'hostpath', hint: '留空时读取安装目录下的 logs/ok-script.log。' },
     ...markerField('成功日志', 'success'),
     ...markerField('失败日志', 'error'),
-    ...([
-      { key: 'gameLaunch', label: '任务前由 MAS 静默启动游戏', kind: 'boolean', default: false,
-        hint: '用启动器 /autoplay 拉起游戏并等待窗口，游戏已运行时跳过。不含启动器界面点击、强制切号和维护检测。' },
-      { key: 'gameLauncher', label: '异环启动器 exe', kind: 'hostpath', visibleWhen: { key: 'gameLaunch', equals: true }, hint: 'NTELauncher 目录下的启动器，不要选 HTGame.exe。' },
-      { key: 'gameArgs', label: '游戏启动参数', kind: 'textarea', visibleWhen: { key: 'gameLaunch', equals: true }, hint: '填写 JSON 字符串数组或每行一项。' },
-      { key: 'gameWaitSeconds', label: '游戏窗口出现后的等待秒数', kind: 'number', default: 60, min: 1, max: 600, step: 1, visibleWhen: { key: 'gameLaunch', equals: true } },
-      { key: 'gameCloseOnFinish', label: '任务后关闭游戏', kind: 'boolean', default: true, visibleWhen: { key: 'gameLaunch', equals: true } },
-      { key: 'gameForceClose', label: '游戏未自行退出时强制关闭游戏与启动器', kind: 'boolean', default: false, visibleWhen: { key: 'gameLaunch', equals: true } },
-    ] satisfies Field[]).map(field => ({ ...field, section: gameSection })),
   ],
   scriptSections: [
     { title: '专项配置', description: 'OK-NTE 独立本体的路径、启动参数和日志位置。' },
     { title: markerSection, description: '在内置成功与失败判定之外追加日志匹配。', collapsed: true },
-    { title: gameSection, description: '由 MAS 通过启动器拉起异环；关闭时由 OK-NTE 自行处理游戏。' },
   ] satisfies FormSection[],
   accountFields: [
     { key: 'taskIndex', label: '本账号执行的任务', kind: 'select', options: tasks.map(({ value, label }) => ({ value, label })), default: '2' },
@@ -170,7 +158,7 @@ export const oknte: AdapterSpec = {
       if (base && configBases.some(([value]) => value === base)) out.configBase = base
       return out
     }
-    const script = obj(data.Script), game = obj(data.Game)
+    const script = obj(data.Script)
     const absolute = (value: string | undefined) => value && /^(?:[a-z]:[\\/]|\\\\|\/)/iu.test(value) ? value : undefined
     const command = absolute(str(script.ScriptPath))
     if (command) out.command = command
@@ -186,16 +174,6 @@ export const oknte: AdapterSpec = {
     }
     marker('SuccessLog', 'SuccessLogMode', ['Successfully Executed Task|任务执行完成'])
     marker('ErrorLog', 'ErrorLogMode', ['connected:False|Resolution Error|Timed out waiting for game process|Timed out waiting for launcher process'])
-    const launcher = absolute(str(game.Path))
-    if (game.Enabled === true && game.LaunchBeforeTask === true && launcher && !/htgame\.exe$/iu.test(launcher)) {
-      out.gameLaunch = true
-      out.gameLauncher = launcher
-      const gameArgs = str(game.Arguments)
-      if (gameArgs) out.gameArgs = JSON.stringify(gameArgs.split(/\s+/u).filter(Boolean))
-      if (typeof game.WaitTime === 'number') out.gameWaitSeconds = game.WaitTime
-      if (typeof game.CloseOnFinish === 'boolean') out.gameCloseOnFinish = game.CloseOnFinish
-      if (typeof game.IfForceClose === 'boolean') out.gameForceClose = game.IfForceClose
-    }
     return out
   },
   validateAccount(_script, account) {
@@ -209,6 +187,10 @@ export const oknte: AdapterSpec = {
     const config = { ...input, ...paths, extraArgs: textList(input.extraArgs) }
     await oknteLaunch(config)
     return config
+  },
+  validateRun(script) {
+    const target = script.target
+    if (target?.kind === 'pc' && target.game) validateGame(target.game)
   },
   run: oknteRun(oknteLaunch, accountSettings),
 }

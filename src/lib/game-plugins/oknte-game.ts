@@ -1,14 +1,13 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { basename, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// Windows only. Mirrors the upstream "Autoplay" start mode: the launcher is started fresh with /autoplay and brings the game up itself.
+// Windows only. The host launches the game through the launcher (docs/contracts/targets.md); this mirrors the upstream "Autoplay" start mode:
+// the launcher is started fresh with /autoplay and brings the game up itself.
 // Launching through the launcher UI, forced account switching and maintenance detection depend on screen OCR in the upstream host and are not ported.
 
 export const gameProcess = 'HTGame.exe'
 export const launcherExes = ['NTEGame.exe', 'NTEGlobalGame.exe', 'NTETWGame.exe', 'NTEGlobalLauncher.exe']
-const autoplayTimeout = 180_000
-const gameExitTimeout = 90_000
 const launcherExitTimeout = 15_000
 
 function powershell(script: string, env: Record<string, string>, signal?: AbortSignal) {
@@ -56,60 +55,50 @@ async function waitUntil(condition: () => Promise<boolean>, timeout: number, sig
   }
 }
 
-export type GameSettings = { launch: boolean; launcher: string; waitSeconds: number; arguments: string[]; closeOnFinish: boolean }
+/**
+ * `ok-nte -e` quits the game on its own about 70 seconds after the task; starting the next account earlier reuses a dying window.
+ * The host waits for this only for a selected game profile (exitGraceSeconds); without one OK-NTE started the game and the plugin waits.
+ */
+export const gameExitSeconds = 90
 
-export function validateLauncher(path: string) {
-  if (!isAbsolute(path) || !/\.exe$/iu.test(path)) throw new Error('请选择异环启动器的 exe 文件（NTELauncher 目录下）')
-  if (basename(path).toLowerCase() === 'htgame.exe') throw new Error('异环必须经启动器拉起，请选择 NTELauncher 下的启动器而不是 HTGame.exe')
+export async function waitGameExit(log: (line: string) => void) {
+  const signal = AbortSignal.timeout((gameExitSeconds + 20) * 1000)
+  try {
+    const exited = await waitUntil(async () => !(await programRunning(gameProcess, undefined, signal)), gameExitSeconds * 1000, signal, 3000)
+    if (!exited) log('等待游戏退出超时，下一个账号可能复用残留窗口')
+  } catch (error) {
+    log(`等待游戏退出时出错: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
-/** Starts the game through the launcher unless it is already running. Returns false when it was already running. */
-export async function launchGame(settings: GameSettings, signal: AbortSignal, log: (line: string) => void) {
-  validateLauncher(settings.launcher)
-  log('正在检查异环客户端进程...')
-  if (await programRunning(gameProcess, undefined, signal)) {
-    log(settings.arguments.length ? '检测到客户端已在运行，跳过启动（本轮不会应用启动参数）' : '检测到客户端已在运行，跳过启动')
-    return false
-  }
-  // The launcher is single-instance: a resident one would only raise its old window and ignore /autoplay.
-  const launcherName = basename(settings.launcher)
+export function validateLauncher(path: string | undefined): asserts path is string {
+  if (!path || !isAbsolute(path) || !/\.exe$/iu.test(path)) throw new Error('请在异环游戏配置的「启动程序」中选择启动器 exe（NTELauncher 目录下）')
+  if (basename(path).toLowerCase() === gameProcess.toLowerCase()) throw new Error('异环必须经启动器拉起，请在游戏配置的「启动程序」中选择 NTELauncher 下的启动器而不是 HTGame.exe')
+}
+
+/**
+ * The game profile must start the launcher and name HTGame.exe as the game process, otherwise the host would borrow or track the launcher.
+ * Returns the launcher path.
+ */
+export function validateGame(game: { launcher?: string; command?: string; windowExecutable?: string }) {
+  if (game.launcher === 'starward') throw new Error('异环不支持经 Starward 启动，请将游戏配置的启动方式改为可执行文件')
+  validateLauncher(game.command)
+  const exe = game.windowExecutable?.trim()
+  if (!exe || basename(exe.replaceAll('\\', '/')).toLowerCase() !== gameProcess.toLowerCase()) throw new Error('请在异环游戏配置的「游戏进程」中填写 HTGame.exe')
+  return game.command
+}
+
+/**
+ * The launcher is single-instance: a resident one would only raise its old window and ignore /autoplay.
+ * Stops every known launcher (and the configured one) and waits until they are gone.
+ */
+export async function stopLaunchers(launcher: string, signal: AbortSignal, log: (line: string) => void) {
+  const launcherName = basename(launcher)
   const resident = launcherExes.filter(name => name.toLowerCase() !== launcherName.toLowerCase()).concat(launcherName)
   let found = false
   for (const name of resident) if (await stopProgram(name, undefined, signal)) found = true
-  if (found) {
-    log('检测到启动器已在运行，已关闭后重新静默拉起')
-    const gone = await waitUntil(async () => !(await Promise.all(resident.map(name => programRunning(name, undefined, signal)))).some(Boolean), launcherExitTimeout, signal, 1000)
-    if (!gone) throw new Error('无法确认启动器已退出，请手动关闭后重试')
-  }
-  const child = spawn(settings.launcher, ['/autoplay', ...settings.arguments], { detached: true, stdio: 'ignore', shell: false, windowsHide: false })
-  await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject) })
-  child.unref()
-  log(`启动器已带 /autoplay 静默拉起，正在等待游戏窗口出现（最迟 ${autoplayTimeout / 1000}s）...`)
-  const appeared = await waitUntil(async () => (await find(gameProcess, undefined, signal)).some(entry => entry.window), autoplayTimeout, signal)
-  if (!appeared) throw new Error('/autoplay 静默启动未出现游戏窗口（超时），请人工确认启动器状态')
-  log('已检测到异环游戏窗口')
-  const ready = settings.waitSeconds > 0 ? settings.waitSeconds : 60
-  log(`游戏窗口已出现，等待游戏完成启动（${ready}s）...`)
-  await delay(ready * 1000, undefined, { signal })
-  log('游戏启动完成')
-  return true
-}
-
-/** Waits for the game to exit; kills it (and the launcher) when asked and it is still there. */
-export async function settleGame(options: { kill: boolean; launcher?: string }, log: (line: string) => void) {
-  const signal = AbortSignal.timeout(gameExitTimeout + 20_000)
-  try {
-    // ok-nte -e quits the game on its own after about 70 seconds. Starting the next account before that reuses a dying window.
-    const exited = await waitUntil(async () => !(await programRunning(gameProcess, undefined, signal)), gameExitTimeout, signal, 3000)
-    if (!exited) {
-      if (!options.kill) { log('等待游戏退出超时，下一个账号可能复用残留窗口'); return }
-      log('游戏未在预期时间内退出，正在强制关闭')
-      await stopProgram(gameProcess, undefined, signal)
-    }
-    if (options.kill && options.launcher) {
-      for (const name of new Set([basename(options.launcher), ...launcherExes])) await stopProgram(name, undefined, signal)
-    }
-  } catch (error) {
-    log(`收尾游戏进程时出错: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  if (!found) return
+  log('检测到启动器已在运行，已关闭后重新静默拉起')
+  const gone = await waitUntil(async () => !(await Promise.all(resident.map(name => programRunning(name, undefined, signal)))).some(Boolean), launcherExitTimeout, signal, 1000)
+  if (!gone) throw new Error('无法确认启动器已退出，请手动关闭后重试')
 }

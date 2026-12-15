@@ -5,14 +5,14 @@ import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { runObservedProcess } from '../../shared/game-plugins/native.ts'
 import { planPatch, routineFile, stage } from './oknte-config.ts'
 import { dailyRequirements, dailyTaskIndex, analyzeDaily, fatalLog } from './oknte-log.ts'
-import { launchGame, programRunning, settleGame, stopProgram, launcherExes } from './oknte-game.ts'
+import { programRunning, waitGameExit } from './oknte-game.ts'
 import { plans } from './oknte-ui.ts'
 
 /** Filled when the plugin's file service is available. */
 export const runtime: { copyDirectory?: (scope: { scriptId: string; accountId?: string }) => Promise<string> } = {}
 
 type Launch = {
-  task: string; exitOnFinish: boolean; game?: import('./oknte-game.ts').GameSettings; forceClose: boolean
+  task: string; exitOnFinish: boolean
   command: string; cwd: string; args: string[]
   logs: { directory: string; filenames: Pick<RegExp, 'test'>; success: Pick<RegExp, 'test'>; failure?: Pick<RegExp, 'test'>; closeOnCompletion?: boolean }
 }
@@ -41,7 +41,6 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     if (settings.base === 'independent' && !script.accountId) throw new Error('独立配置副本需要在账号上运行')
 
     let staged: Awaited<ReturnType<typeof stage>> | undefined
-    let launched = false
     let success = false, failure: string | undefined
     const collected: string[] = []
     let size = 0
@@ -51,8 +50,6 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
         if (copyId && !runtime.copyDirectory) throw new Error('宿主未提供插件文件服务，无法使用配置副本')
         staged = await stage(options.files, { nativeDir, copyDir: copyId ? await runtime.copyDirectory!(copyId) : undefined, patch, log: options.log })
       }
-
-      if (launch.game) launched = await launchGame(launch.game, options.signal, options.log)
 
       const { logs } = launch
       await runObservedProcess({ ...script, command: launch.command, args: launch.args, cwd: launch.cwd, env: { ...script.env } }, options, logs, {
@@ -86,18 +83,8 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     } finally {
       // The host puts the native configuration back once the run returns.
       staged?.release()
-      if (windows && launch.game && !options.signal.aborted) {
-        const kill = launch.game.closeOnFinish && launch.forceClose
-        if (launch.exitOnFinish) await settleGame({ kill, launcher: launch.game.launcher }, options.log)
-        else if (launch.game.closeOnFinish) {
-          await stopProgram('HTGame.exe').catch(() => {})
-          if (kill) for (const name of new Set([basename(launch.game.launcher), ...launcherExes])) await stopProgram(name).catch(() => {})
-        }
-      } else if (windows && launch.exitOnFinish && !options.signal.aborted) {
-        // Starting the next account while the game is still exiting reuses a dying window.
-        await settleGame({ kill: false }, options.log)
-      }
-      void launched
+      // Without a selected game profile the host does not wait for the game (docs/contracts/targets.md §2.10), so the plugin does.
+      if (windows && launch.exitOnFinish && !options.signal.aborted && options.target?.kind !== 'pc') await waitGameExit(options.log)
     }
   }
 }
