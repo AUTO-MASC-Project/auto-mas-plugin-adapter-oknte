@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CredentialVault, type EncryptedCredential } from '@auto-mas/plugin-sdk/server/community/vault'
+import type { ManagedFiles } from '@auto-mas/plugin-sdk/server/adapters'
 import type { PluginFiles } from '@auto-mas/plugin-sdk/server/files'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { dailyRequirements, type DailyRequirements } from './oknte-log.ts'
@@ -156,116 +156,53 @@ export async function seedCopy(nativeDir: string, copyDir: string, accept: (name
   return count
 }
 
-type Journal = { directory: string; files: Record<string, string | null> }
-type JournalFile = { id: string; secret: EncryptedCredential }
-
 const held = new Set<string>()
 
-export function createHandoff(files: PluginFiles, vault: CredentialVault) {
-  const journalDirectory = () => files.data('handoff')
-  const journalId = (directory: string) => createHash('sha256').update(directory.toLowerCase()).digest('hex')
-
-  async function restore(journal: Journal) {
-    for (const [name, content] of Object.entries(journal.files)) {
+/**
+ * Puts the account's configuration into the native directory for one run through the host's managed session:
+ * copied files are swapped in, plan overrides are patched on top, and the host puts the originals back when the run ends.
+ * `writeBack()` copies what OK-NTE changed during a successful run back into the copy it came from.
+ */
+export async function stage(files: ManagedFiles, input: { nativeDir: string; copyDir?: string; patch?: PlanSlot; log: (line: string) => void }) {
+  const key = input.nativeDir.toLowerCase()
+  if (held.has(key)) throw new Error('OK-NTE 配置目录正被另一个运行占用')
+  held.add(key)
+  try {
+    if (input.copyDir && !(await listConfigFiles(input.copyDir)).length) {
+      const copied = await seedCopy(input.nativeDir, input.copyDir, taskName)
+      if (copied) input.log(`配置副本为空，已从原生配置复制 ${copied} 个文件`)
+    }
+    const copied = input.copyDir ? await listConfigFiles(input.copyDir) : []
+    for (const name of copied) await files.swap(join(input.nativeDir, name), join(input.copyDir!, name), { saveBack: false })
+    for (const [name, patch] of Object.entries(input.patch ?? {})) {
       if (!taskName(name)) continue
-      if (content === null) await unlink(join(journal.directory, name)).catch(error => { if (error.code !== 'ENOENT') throw error })
-      else await atomicWrite(journal.directory, name, Buffer.from(content, 'base64'))
+      const current = await plainFile(join(input.nativeDir, name))
+      const text = current?.toString('utf8').replace(/^\uFEFF/u, '')
+      const base = text ? JSON.parse(text) as unknown : structuredClone(defaults[name] ?? {})
+      if (!record(base)) throw new Error(`OK-NTE 配置 ${name} 必须是 JSON 对象`)
+      const merged = applyPatch(name, base, patch)
+      // Only the keys the plan touches are managed; a missing file is created whole from the defaults.
+      const keys = Object.keys(text ? patch : merged).filter(key => !forbidden.has(key))
+      await files.patch(join(input.nativeDir, name), keys.map(key => [[key], merged[key]]), { create: true })
     }
-  }
-
-  async function recover(log?: (line: string) => void, mine?: string) {
-    const directory = await journalDirectory()
-    for (const name of await readdir(directory)) {
-      if (!/^[0-9a-f]{64}\.json$/u.test(name)) continue
-      const path = join(directory, name)
-      try {
-        const file = JSON.parse(await readFile(path, 'utf8')) as JournalFile
-        const journal = JSON.parse(await vault.reveal(`oknte-handoff:${file.id}`, file.secret)) as Journal
-        const owner = journal.directory.toLowerCase()
-        if (held.has(owner) && owner !== mine) continue
-        await restore(journal)
-        log?.('已还原上次异常中断时未恢复的 OK-NTE 配置')
-      } catch (error) {
-        log?.(`无法还原上次运行遗留的 OK-NTE 配置: ${error instanceof Error ? error.message : String(error)}`)
-        continue
-      }
-      await unlink(path).catch(() => {})
-    }
-  }
-
-  /**
-   * Puts the account's configuration into the native directory for one run. Close() puts the original files back,
-   * optionally copying what OK-NTE changed during the run back into the copy it came from.
-   */
-  async function stage(input: { nativeDir: string; copyDir?: string; patch?: PlanSlot; log: (line: string) => void }) {
-    const key = input.nativeDir.toLowerCase()
-    if (held.has(key)) throw new Error('OK-NTE 配置目录正被另一个运行占用')
-    held.add(key)
-    let journal: Journal | undefined
-    let journalPath: string | undefined
-    try {
-      await recover(input.log, key)
-      await mkdir(input.nativeDir, { recursive: true })
-      if (input.copyDir && !(await listConfigFiles(input.copyDir)).length) {
-        const copied = await seedCopy(input.nativeDir, input.copyDir, taskName)
-        if (copied) input.log(`配置副本为空，已从原生配置复制 ${copied} 个文件`)
-      }
-      const copied = input.copyDir ? await listConfigFiles(input.copyDir) : []
-      const names = [...new Set([...copied, ...Object.keys(input.patch ?? {})])]
-      const original: Journal['files'] = {}
-      const staged = new Map<string, Buffer>()
-      for (const name of names) {
-        const current = await plainFile(join(input.nativeDir, name))
-        original[name] = current ? current.toString('base64') : null
-        let content = copied.includes(name) ? await plainFile(join(input.copyDir!, name)) : current
-        const patch = input.patch?.[name]
-        if (patch) {
-          const text = content?.toString('utf8').replace(/^﻿/u, '')
-          const base = text ? JSON.parse(text) as unknown : structuredClone(defaults[name] ?? {})
-          if (!record(base)) throw new Error(`OK-NTE 配置 ${name} 必须是 JSON 对象`)
-          content = Buffer.from(JSON.stringify(applyPatch(name, base, patch), null, 2) + '\n', 'utf8')
+    const read = async (name: string) => (await plainFile(join(input.nativeDir, name)))?.toString('utf8')
+    const requirements: DailyRequirements = dailyRequirements(await read(routineFile), await read(legacyFile))
+    input.log(`已为本账号应用配置${input.copyDir ? '副本' : ''}${input.patch ? '与计划覆写' : ''}（运行结束后还原原生配置）`)
+    return {
+      requirements,
+      async writeBack() {
+        if (!input.copyDir || input.patch) return
+        for (const name of copied) {
+          const changed = await plainFile(join(input.nativeDir, name))
+          if (!changed) continue
+          try { JSON.parse(changed.toString('utf8').replace(/^\uFEFF/u, '')) } catch { continue }
+          await atomicWrite(input.copyDir, name, changed)
         }
-        if (content) staged.set(name, content)
-      }
-      const id = journalId(input.nativeDir)
-      const written: Journal = { directory: input.nativeDir, files: original }
-      const file: JournalFile = { id, secret: await vault.seal(`oknte-handoff:${id}`, JSON.stringify(written)) }
-      journalPath = join(await journalDirectory(), `${id}.json`)
-      await writeFile(journalPath, JSON.stringify(file), { mode: 0o600 })
-      journal = written
-      for (const [name, content] of staged) await atomicWrite(input.nativeDir, name, content)
-      const routine = staged.get(routineFile) ?? await plainFile(join(input.nativeDir, routineFile))
-      const legacy = await plainFile(join(input.nativeDir, legacyFile))
-      const requirements: DailyRequirements = dailyRequirements(routine?.toString('utf8'), legacy?.toString('utf8'))
-      input.log(`已为本账号应用配置${input.copyDir ? '副本' : ''}${input.patch ? '与计划覆写' : ''}（运行结束后还原原生配置）`)
-      let closed = false
-      return {
-        requirements,
-        async close(writeBack: boolean) {
-          if (closed) return
-          closed = true
-          try {
-            if (writeBack && input.copyDir && !input.patch) {
-              for (const name of copied) {
-                const changed = await plainFile(join(input.nativeDir, name))
-                if (!changed) continue
-                try { JSON.parse(changed.toString('utf8').replace(/^﻿/u, '')) } catch { continue }
-                await atomicWrite(input.copyDir, name, changed)
-              }
-            }
-            await restore(written)
-            await unlink(journalPath!).catch(() => {})
-          } finally { held.delete(key) }
-        },
-      }
-    } catch (error) {
-      if (journal && journalPath) {
-        await restore(journal).then(() => unlink(journalPath!)).catch(() => {})
-      }
-      held.delete(key)
-      throw error
+      },
+      release() { held.delete(key) },
     }
+  } catch (error) {
+    held.delete(key)
+    throw error
   }
-
-  return { recover, stage }
 }

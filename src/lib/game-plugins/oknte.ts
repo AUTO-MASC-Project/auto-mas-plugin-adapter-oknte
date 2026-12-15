@@ -1,12 +1,12 @@
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { textList, type AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
+import { textList, type AdapterSpec, type IdleCheck } from '@auto-mas/plugin-sdk/server/adapters'
 import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import { executableField, existingPath, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from '../../shared/game-plugins/native-config.ts'
 import { oknteEditorComponents, selectOkNteConfiguration } from './oknte-settings.ts'
 import { oknteConfigurationComponents, plans } from './oknte-ui.ts'
 import { builtinSuccess, defaultFailure, observeLog, parseTaskLog } from './oknte-log.ts'
-import { validateLauncher, type GameSettings } from './oknte-game.ts'
+import { runningUnder, validateLauncher, type GameSettings } from './oknte-game.ts'
 import { oknteRun } from './oknte-run.ts'
 
 const tasks = [
@@ -109,8 +109,18 @@ export async function oknteNativeConfiguration(input: Input, editor: Input = {})
   return selectOkNteConfiguration({ root: installRoot, directory: join(installRoot, 'configs'), command }, editor)
 }
 
+/** Managed files live in `<install>/configs/`; they are restored only while no program from that install is running. */
+const idle: IdleCheck = async files => {
+  if (process.platform !== 'win32') return true
+  for (const root of new Set(files.map(file => dirname(dirname(file))))) {
+    if (await runningUnder(root)) return `OK-NTE 正在运行（${root}），关闭后再还原配置`
+  }
+  return true
+}
+
 export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
+  isolation: { mode: 'managed', idle },
   description: '用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。',
   hostedAccountFields: ['taskIndex'],
   scriptFields: [

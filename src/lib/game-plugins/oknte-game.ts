@@ -29,6 +29,15 @@ async function find(name: string, path?: string, signal?: AbortSignal) {
 
 export async function programRunning(name: string, path?: string, signal?: AbortSignal) { return (await find(name, path, signal)).length > 0 }
 
+/** Whether any process started from inside `directory` (an OK-NTE install) is running. */
+export async function runningUnder(directory: string, signal?: AbortSignal) {
+  const out = await powershell([
+    '$root = [System.IO.Path]::GetFullPath($env:MAS_PROGRAM_ROOT).TrimEnd([char]92) + [char]92',
+    'Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Id }',
+  ].join('\n'), { MAS_PROGRAM_ROOT: directory }, signal)
+  return out.trim().length > 0
+}
+
 export async function stopProgram(name: string, path?: string, signal?: AbortSignal) {
   const processes = await find(name, path, signal)
   for (const { id } of processes) {

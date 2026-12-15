@@ -3,13 +3,13 @@ import { basename, join } from 'node:path'
 import type { Adapter, Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { runObservedProcess } from '../../shared/game-plugins/native.ts'
-import { planPatch, routineFile, type createHandoff } from './oknte-config.ts'
+import { planPatch, routineFile, stage } from './oknte-config.ts'
 import { dailyRequirements, dailyTaskIndex, analyzeDaily, fatalLog } from './oknte-log.ts'
 import { launchGame, programRunning, settleGame, stopProgram, launcherExes } from './oknte-game.ts'
 import { plans } from './oknte-ui.ts'
 
-/** Filled when the plugin's file and vault services are available. */
-export const runtime: { handoff?: ReturnType<typeof createHandoff>; copyDirectory?: (scope: { scriptId: string; accountId?: string }) => Promise<string> } = {}
+/** Filled when the plugin's file service is available. */
+export const runtime: { copyDirectory?: (scope: { scriptId: string; accountId?: string }) => Promise<string> } = {}
 
 type Launch = {
   task: string; exitOnFinish: boolean; game?: import('./oknte-game.ts').GameSettings; forceClose: boolean
@@ -40,17 +40,17 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     const copyId = settings.base === 'shared' ? { scriptId: script.id } : settings.base === 'independent' && script.accountId ? { scriptId: script.id, accountId: script.accountId } : undefined
     if (settings.base === 'independent' && !script.accountId) throw new Error('独立配置副本需要在账号上运行')
 
-    let staged: Awaited<ReturnType<ReturnType<typeof createHandoff>['stage']>> | undefined
+    let staged: Awaited<ReturnType<typeof stage>> | undefined
     let launched = false
     let success = false, failure: string | undefined
     const collected: string[] = []
     let size = 0
-    let ok = false
     try {
       if (copyId || patch) {
-        if (!runtime.handoff || !runtime.copyDirectory) throw new Error('宿主未提供插件文件或加密存储，无法使用配置副本或计划表')
-        staged = await runtime.handoff.stage({ nativeDir, copyDir: copyId ? await runtime.copyDirectory(copyId) : undefined, patch, log: options.log })
-      } else if (runtime.handoff) await runtime.handoff.recover(options.log)
+        if (!options.files) throw new Error('宿主未提供托管文件会话，无法使用配置副本或计划表，请更新 AUTO-MAS')
+        if (copyId && !runtime.copyDirectory) throw new Error('宿主未提供插件文件服务，无法使用配置副本')
+        staged = await stage(options.files, { nativeDir, copyDir: copyId ? await runtime.copyDirectory!(copyId) : undefined, patch, log: options.log })
+      }
 
       if (launch.game) launched = await launchGame(launch.game, options.signal, options.log)
 
@@ -82,9 +82,10 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
         const verdict = analyzeDaily(collected.join('\n'), requirements)
         if (verdict.error) throw new Error(verdict.error)
       }
-      ok = true
+      await staged?.writeBack().catch(error => options.log(`保存 OK-NTE 配置副本失败: ${error instanceof Error ? error.message : String(error)}`))
     } finally {
-      await staged?.close(ok).catch(error => options.log(`还原 OK-NTE 配置失败: ${error instanceof Error ? error.message : String(error)}`))
+      // The host puts the native configuration back once the run returns.
+      staged?.release()
       if (windows && launch.game && !options.signal.aborted) {
         const kill = launch.game.closeOnFinish && launch.forceClose
         if (launch.exitOnFinish) await settleGame({ kill, launcher: launch.game.launcher }, options.log)
