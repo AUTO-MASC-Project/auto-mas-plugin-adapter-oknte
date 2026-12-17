@@ -3,10 +3,9 @@ import { basename, join } from 'node:path'
 import type { Adapter, Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { runObservedProcess } from '../../shared/game-plugins/native.ts'
-import { planPatch, routineFile, stage } from './oknte-config.ts'
+import { routineFile, routinePatch, stage } from './oknte-config.ts'
 import { dailyRequirements, dailyTaskIndex, analyzeDaily, fatalLog } from './oknte-log.ts'
 import { programRunning, waitGameExit } from './oknte-game.ts'
-import { plans } from './oknte-ui.ts'
 
 /** Filled when the plugin's file service is available. */
 export const runtime: { copyDirectory?: (scope: { scriptId: string; accountId?: string }) => Promise<string> } = {}
@@ -16,7 +15,7 @@ type Launch = {
   command: string; cwd: string; args: string[]
   logs: { directory: string; filenames: Pick<RegExp, 'test'>; success: Pick<RegExp, 'test'>; failure?: Pick<RegExp, 'test'>; closeOnCompletion?: boolean }
 }
-type Settings = { base: 'native' | 'shared' | 'independent'; plan?: string }
+type Settings = { base: 'native' | 'shared' | 'independent' }
 
 const maxCollected = 200_000
 
@@ -34,9 +33,8 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
       throw new Error('检测到 OK-NTE 已在运行，请先关闭后再试')
     }
 
-    const plan = settings.plan ? plans.get(settings.plan) : undefined
-    if (settings.plan && !plan) throw new Error('所选计划表不存在')
-    const patch = planPatch(plan)
+    // Account values already carry today's plan (docs/contracts/plans.md §2.6).
+    const patch = routinePatch(account, script.day)
     const copyId = settings.base === 'shared' ? { scriptId: script.id } : settings.base === 'independent' && script.accountId ? { scriptId: script.id, accountId: script.accountId } : undefined
     if (settings.base === 'independent' && !script.accountId) throw new Error('独立配置副本需要在账号上运行')
 
@@ -46,7 +44,7 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     let size = 0
     try {
       if (copyId || patch) {
-        if (!options.files) throw new Error('宿主未提供托管文件会话，无法使用配置副本或计划表，请更新 AUTO-MAS')
+        if (!options.files) throw new Error('宿主未提供托管文件会话，无法使用配置副本或体力任务覆写，请更新 AUTO-MAS')
         if (copyId && !runtime.copyDirectory) throw new Error('宿主未提供插件文件服务，无法使用配置副本')
         staged = await stage(options.files, { nativeDir, copyDir: copyId ? await runtime.copyDirectory!(copyId) : undefined, patch, log: options.log })
       }

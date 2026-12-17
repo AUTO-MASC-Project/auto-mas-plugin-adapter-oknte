@@ -10,7 +10,7 @@ export type ConfigBase = 'native' | 'shared' | 'independent'
 export const routineFile = 'DailyRoutineTask.json'
 export const routineConfigsFile = 'DailyRoutineTaskConfigs.json'
 const legacyFile = 'DailyTask.json'
-const planFiles = new Set([routineFile, routineConfigsFile])
+const routineFiles = new Set([routineFile, routineConfigsFile])
 const maxBytes = 2 * 1024 * 1024
 
 const defaultRoutineItems = [['anomaly_pilgrimage', false], ['daily_anomaly', true], ['daily_anomaly_hunter', false], ['coffee', false],
@@ -36,47 +36,97 @@ function merge(base: Input, patch: Input): Input {
   return result
 }
 
-// Plans: one patch per day slot, applied over the account's configuration for that run (tools/plan.py upstream).
+// Routine overrides: the account's 体力任务 fields (plannable, so the host merges today's plan values first) become a patch
+// of the two native routine files for one run.
 
-export type PlanMode = 'ALL' | 'Weekly' | 'Rotate'
-export type PlanSlot = Record<string, Input>
-export type OkntePlan = { id: string; name: string; mode: PlanMode; rotateDays: number; slots: Record<string, PlanSlot> }
-export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
-export const slotKeys = ['ALL', ...weekdays.slice(1), 'Sunday', ...Array.from({ length: 31 }, (_, index) => `Day${index + 1}`)]
+/** Patches keyed by native file name. */
+export type RoutinePatch = Record<string, Input>
+export const zoneTypes = ['经验与甲硬币', '异能升级材料', '弧盘突破材料', '空幕']
+export const zoneRewards = ['角色经验', '弧盘经验', '甲硬币']
+export const zoneLoops = ['停用', '自动循环序号/目标', '自定义循环']
+export const huntTargets = ['音霸魔王', '无首铁驭', '塞润尼缇', '黑之书', '海囚', '围巢鸟', '斑蝶']
+export const anomalyModes = ['zone', 'hunt', 'none']
 const weekdayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
-/** The game switches days at 05:00 Beijing time, which is midnight at UTC+3. */
-function gameDay(now: Date) { return new Date(now.getTime() + 3 * 3600_000) }
-
-export function currentSlot(plan: Pick<OkntePlan, 'mode' | 'rotateDays'>, now = new Date()) {
-  if (plan.mode === 'ALL') return 'ALL'
-  const day = gameDay(now)
-  if (plan.mode === 'Weekly') return weekdays[day.getUTCDay()]
-  const ordinal = Math.floor(day.getTime() / 86400_000) + 719163
-  return `Day${ordinal % Math.max(1, plan.rotateDays) + 1}`
+function whole(input: Input, key: string, label: string, min: number, max: number): number | undefined {
+  const raw = input[key]
+  if (raw === undefined || raw === null || raw === '') return undefined
+  const value = typeof raw === 'string' ? Number(raw) : raw
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new Error(`${label}需要在 ${min} 到 ${max} 之间`)
+  return value
 }
 
-export function planPatch(plan: OkntePlan | undefined, now = new Date()): PlanSlot | undefined {
-  if (!plan) return undefined
-  const patch = plan.slots[currentSlot(plan, now)]
-  if (!patch) return undefined
-  const result = structuredClone(patch)
-  const weekly = result[routineConfigsFile]?.anomaly_pilgrimage
-  // Sunday in game time can already be Monday locally: only the explicit override is shifted.
-  if (record(weekly) && weekly.每周开始运行日 !== undefined && gameDay(now).getUTCDay() === 0 && now.getDay() === 1) weekly.每周开始运行日 = weekdayNames[1]
+function oneOf(input: Input, key: string, label: string, values: string[]) {
+  const raw = input[key]
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'string' || !values.includes(raw)) throw new Error(`${label}无效`)
+  return raw
+}
+
+export function validateRoutinePatch(value: unknown): RoutinePatch {
+  if (!record(value)) throw new Error('补充覆写必须是 JSON 对象')
+  const result: RoutinePatch = {}
+  for (const [file, patch] of Object.entries(value)) {
+    if (!routineFiles.has(file)) throw new Error('补充覆写仅支持 DailyRoutineTask.json 与 DailyRoutineTaskConfigs.json')
+    if (!record(patch)) throw new Error(`补充覆写 ${file} 必须是对象`)
+    if (JSON.stringify(patch).length > 64 * 1024) throw new Error('补充覆写过大')
+    result[file] = patch
+  }
   return result
 }
 
-export function validatePlanSlot(value: unknown): PlanSlot {
-  if (!record(value)) throw new Error('计划配置必须是对象')
-  const slot: PlanSlot = {}
-  for (const [file, patch] of Object.entries(value)) {
-    if (!planFiles.has(file)) throw new Error('日常计划仅支持日常任务配置')
-    if (!record(patch)) throw new Error(`计划配置 ${file} 必须是对象`)
-    if (JSON.stringify(patch).length > 64 * 1024) throw new Error('计划配置过大')
-    slot[file] = patch
+function extraPatch(account: Input): RoutinePatch {
+  const raw = account.routinePatch
+  if (raw === undefined || raw === null || (typeof raw === 'string' && !raw.trim())) return {}
+  if (typeof raw === 'string') {
+    if (raw.length > 64 * 1024) throw new Error('补充覆写过大')
+    try { return validateRoutinePatch(JSON.parse(raw)) } catch (error) {
+      if (error instanceof SyntaxError) throw new Error('补充覆写不是有效的 JSON', { cause: error })
+      throw error
+    }
   }
-  return slot
+  return validateRoutinePatch(raw)
+}
+
+/**
+ * Builds the routine patch of one run from the (plan-merged) account values. Empty fields keep the native configuration.
+ * `day` is the run's game day: OK-NTE decides 每周开始运行日 by the local calendar (exception plan.script-calendar), so an
+ * explicit override is shifted when the game day is still Sunday but the local day is already Monday.
+ */
+export function routinePatch(account: Input, day?: { weekday: number }, now = new Date()): RoutinePatch | undefined {
+  const routine: Input[] = []
+  const anomaly = oneOf(account, 'anomaly', '体力任务', anomalyModes)
+  if (anomaly) routine.push({ id: 'daily_anomaly', enabled: anomaly === 'zone' }, { id: 'daily_anomaly_hunter', enabled: anomaly === 'hunt' })
+  const set = (target: Input, key: string, value: unknown) => { if (value !== undefined) target[key] = value }
+  const zone: Input = {}
+  set(zone, '目标消耗体力', whole(account, 'zoneStamina', '异象界域体力', 0, 1000))
+  set(zone, '任务类型', oneOf(account, 'zoneType', '异象界域任务类型', zoneTypes))
+  set(zone, '具体奖励目标', oneOf(account, 'zoneReward', '异象界域具体奖励目标', zoneRewards))
+  set(zone, '异能材料序号', whole(account, 'zoneSkill', '异能材料序号', 1, 5))
+  set(zone, '弧盘材料序号', whole(account, 'zoneDisc', '弧盘材料序号', 1, 5))
+  set(zone, '空幕序号', whole(account, 'zoneCurtain', '空幕序号', 1, 6))
+  set(zone, '循环模式', oneOf(account, 'zoneLoop', '异象界域循环模式', zoneLoops))
+  const hunt: Input = {}
+  set(hunt, '目标消耗体力', whole(account, 'huntStamina', '异象追猎体力', 0, 1000))
+  set(hunt, '追猎目标', oneOf(account, 'huntTarget', '追猎目标', huntTargets))
+  const configs: Input = {}
+  if (Object.keys(zone).length) configs.daily_anomaly = zone
+  if (Object.keys(hunt).length) configs.daily_anomaly_hunter = hunt
+  const patch: RoutinePatch = {}
+  if (routine.length) patch[routineFile] = { 'Routine Items': routine }
+  if (Object.keys(configs).length) patch[routineConfigsFile] = configs
+  // The free-form override is merged on top; its routine items add to the ones above.
+  for (const [file, extra] of Object.entries(extraPatch(account))) {
+    const items = file === routineFile && Array.isArray(patch[file]?.['Routine Items']) && Array.isArray(extra['Routine Items'])
+      ? { 'Routine Items': [...patch[file]['Routine Items'] as unknown[], ...extra['Routine Items'] as unknown[]] } : {}
+    patch[file] = { ...merge(patch[file] ?? {}, extra), ...items }
+  }
+  if (!Object.keys(patch).length) return undefined
+  const weekly = patch[routineConfigsFile]?.anomaly_pilgrimage
+  if (record(weekly) && weekly.每周开始运行日 !== undefined && day?.weekday === 0 && now.getDay() === 1) {
+    patch[routineConfigsFile] = { ...patch[routineConfigsFile], anomaly_pilgrimage: { ...weekly, 每周开始运行日: weekdayNames[1] } }
+  }
+  return patch
 }
 
 function applyPatch(file: string, base: Input, patch: Input): Input {
@@ -160,10 +210,10 @@ const held = new Set<string>()
 
 /**
  * Puts the account's configuration into the native directory for one run through the host's managed session:
- * copied files are swapped in, plan overrides are patched on top, and the host puts the originals back when the run ends.
+ * copied files are swapped in, the routine overrides are patched on top, and the host puts the originals back when the run ends.
  * `writeBack()` copies what OK-NTE changed during a successful run back into the copy it came from.
  */
-export async function stage(files: ManagedFiles, input: { nativeDir: string; copyDir?: string; patch?: PlanSlot; log: (line: string) => void }) {
+export async function stage(files: ManagedFiles, input: { nativeDir: string; copyDir?: string; patch?: RoutinePatch; log: (line: string) => void }) {
   const key = input.nativeDir.toLowerCase()
   if (held.has(key)) throw new Error('OK-NTE 配置目录正被另一个运行占用')
   held.add(key)
@@ -181,13 +231,13 @@ export async function stage(files: ManagedFiles, input: { nativeDir: string; cop
       const base = text ? JSON.parse(text) as unknown : structuredClone(defaults[name] ?? {})
       if (!record(base)) throw new Error(`OK-NTE 配置 ${name} 必须是 JSON 对象`)
       const merged = applyPatch(name, base, patch)
-      // Only the keys the plan touches are managed; a missing file is created whole from the defaults.
+      // Only the keys the overrides touch are managed; a missing file is created whole from the defaults.
       const keys = Object.keys(text ? patch : merged).filter(key => !forbidden.has(key))
       await files.patch(join(input.nativeDir, name), keys.map(key => [[key], merged[key]]), { create: true })
     }
     const read = async (name: string) => (await plainFile(join(input.nativeDir, name)))?.toString('utf8')
     const requirements: DailyRequirements = dailyRequirements(await read(routineFile), await read(legacyFile))
-    input.log(`已为本账号应用配置${input.copyDir ? '副本' : ''}${input.patch ? '与计划覆写' : ''}（运行结束后还原原生配置）`)
+    input.log(`已为本账号应用配置${input.copyDir ? '副本' : ''}${input.patch ? '与体力任务覆写' : ''}（运行结束后还原原生配置）`)
     return {
       requirements,
       async writeBack() {

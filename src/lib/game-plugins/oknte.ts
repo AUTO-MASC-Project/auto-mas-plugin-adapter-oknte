@@ -3,8 +3,11 @@ import { textList, type AdapterSpec, type AdapterTargets, type IdleCheck } from 
 import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import { executableField, existingPath, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
+import { gameDay, serverClock } from '@auto-mas/plugin-sdk/server/game-clock'
+import { anchorFromOrdinal, type PlanBody, type PlanSlot } from '@auto-mas/plugin-sdk/server/plans'
 import { oknteEditorComponents, selectOkNteConfiguration } from './oknte-settings.ts'
-import { oknteConfigurationComponents, plans } from './oknte-ui.ts'
+import { oknteConfigurationComponents } from './oknte-ui.ts'
+import { anomalyModes, huntTargets, routineConfigsFile, routineFile, routinePatch, zoneLoops, zoneRewards, zoneTypes } from './oknte-config.ts'
 import { builtinSuccess, defaultFailure, observeLog, parseTaskLog } from './oknte-log.ts'
 import { gameExitSeconds, gameProcess, runningUnder, stopLaunchers, validateGame } from './oknte-game.ts'
 import { oknteRun } from './oknte-run.ts'
@@ -23,8 +26,7 @@ const configBases = [['native', '直接使用 OK-NTE 原生配置'], ['shared', 
 export function accountSettings(account: Input) {
   const base = optionalText(account, 'configBase') || 'native'
   if (!configBases.some(([value]) => value === base)) throw new Error('请选择有效的配置来源')
-  const plan = optionalText(account, 'okntePlan')
-  return { base: base as 'native' | 'shared' | 'independent', plan: plan || undefined }
+  return { base: base as 'native' | 'shared' | 'independent' }
 }
 
 function accountTask(account: Input) {
@@ -116,11 +118,129 @@ const targets: AdapterTargets = {
   },
 }
 
+const oknteClock = serverClock('国服', 8, 5)
+const staminaSection = '体力任务'
+const keep = { value: '', label: '沿用 OK-NTE 配置' }
+const choose = (values: string[]) => [keep, ...values.map(value => ({ value, label: value }))]
+const anomalyLabels: Record<string, string> = { zone: '只做异象界域', hunt: '只做异象追猎', none: '都不做' }
+
+/** Optional overrides of the daily routine files; empty keeps OK-NTE's configuration. All plannable. */
+const staminaFields: Field[] = ([
+  { key: 'anomaly', label: '体力任务', kind: 'select', options: [keep, ...anomalyModes.map(value => ({ value, label: anomalyLabels[value] }))] },
+  { key: 'zoneStamina', label: '异象界域 目标消耗体力', kind: 'number', min: 0, max: 1000, step: 1 },
+  { key: 'zoneType', label: '异象界域 任务类型', kind: 'select', options: choose(zoneTypes) },
+  { key: 'zoneReward', label: '异象界域 具体奖励目标', kind: 'select', options: choose(zoneRewards) },
+  { key: 'zoneSkill', label: '异能材料序号（1-5）', kind: 'number', min: 1, max: 5, step: 1 },
+  { key: 'zoneDisc', label: '弧盘材料序号（1-5）', kind: 'number', min: 1, max: 5, step: 1 },
+  { key: 'zoneCurtain', label: '空幕序号（1-6）', kind: 'number', min: 1, max: 6, step: 1 },
+  { key: 'zoneLoop', label: '异象界域 循环模式', kind: 'select', options: choose(zoneLoops) },
+  { key: 'huntStamina', label: '异象追猎 目标消耗体力', kind: 'number', min: 0, max: 1000, step: 1 },
+  { key: 'huntTarget', label: '追猎目标', kind: 'select', options: choose(huntTargets) },
+  { key: 'routinePatch', label: '补充覆写（JSON，可选）', kind: 'json-object',
+    hint: '形如 {"DailyRoutineTaskConfigs.json": {"coffee": {"模式": "自动化"}}}，只允许日常任务两个文件，叠加在上面各项之后。' },
+] satisfies Field[]).map(field => ({ ...field, section: staminaSection, plannable: true }))
+
+type LegacyFieldMap = { key: string; values?: string[]; range?: [number, number] }
+const legacyZone: Record<string, LegacyFieldMap> = {
+  目标消耗体力: { key: 'zoneStamina', range: [0, 1000] }, 任务类型: { key: 'zoneType', values: zoneTypes },
+  具体奖励目标: { key: 'zoneReward', values: zoneRewards }, 异能材料序号: { key: 'zoneSkill', range: [1, 5] },
+  弧盘材料序号: { key: 'zoneDisc', range: [1, 5] }, 空幕序号: { key: 'zoneCurtain', range: [1, 6] }, 循环模式: { key: 'zoneLoop', values: zoneLoops },
+}
+const legacyHunt: Record<string, LegacyFieldMap> = {
+  目标消耗体力: { key: 'huntStamina', range: [0, 1000] }, 追猎目标: { key: 'huntTarget', values: huntTargets },
+}
+function legacyValid(target: LegacyFieldMap, value: unknown) {
+  if (target.values) return typeof value === 'string' && target.values.includes(value)
+  return typeof value === 'number' && Number.isInteger(value) && value >= target.range![0] && value <= target.range![1]
+}
+const legacyWeekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+function legacyObject(value: unknown): Input {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value) } catch { return {} }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Input : {}
+}
+
+/** The account values of one original OkNtePlanKey (the reverse of routinePatch); what has no field goes to routinePatch. */
+export function legacySlotValues(group: unknown): Input {
+  const key = legacyObject(legacyObject(group).Key)
+  const configs = legacyObject(key.Configs ?? key)
+  const values: Input = {}
+  const extra: Record<string, Input> = {}
+  const rest = (file: string, name: string, value: unknown) => { (extra[file] ??= {})[name] = value }
+  for (const [file, raw] of Object.entries(configs)) {
+    const patch = legacyObject(raw)
+    if (file === routineFile) {
+      for (const [name, value] of Object.entries(patch)) {
+        if (name !== 'Routine Items' || !Array.isArray(value)) { rest(file, name, value); continue }
+        const enabled = new Map<string, boolean>()
+        const others: unknown[] = []
+        for (const item of value) {
+          const id = legacyObject(item).id
+          const on = legacyObject(item).enabled
+          if ((id === 'daily_anomaly' || id === 'daily_anomaly_hunter') && typeof on === 'boolean' && Object.keys(legacyObject(item)).length === 2 && !enabled.has(id)) enabled.set(id, on)
+          else others.push(item)
+        }
+        const zone = enabled.get('daily_anomaly'), hunt = enabled.get('daily_anomaly_hunter')
+        if (zone !== undefined && hunt !== undefined && !(zone && hunt)) values.anomaly = zone ? 'zone' : hunt ? 'hunt' : 'none'
+        else for (const id of ['daily_anomaly', 'daily_anomaly_hunter']) if (enabled.has(id)) others.push({ id, enabled: enabled.get(id) })
+        if (others.length) rest(file, name, others)
+      }
+    } else if (file === routineConfigsFile) {
+      for (const [task, value] of Object.entries(patch)) {
+        const map = task === 'daily_anomaly' ? legacyZone : task === 'daily_anomaly_hunter' ? legacyHunt : undefined
+        const settings = legacyObject(value)
+        if (!map || value !== settings) { rest(file, task, value); continue }
+        const left: Input = {}
+        for (const [name, setting] of Object.entries(settings)) {
+          const target = Object.hasOwn(map, name) ? map[name] : undefined
+          if (target && legacyValid(target, setting)) values[target.key] = setting
+          else left[name] = setting
+        }
+        if (Object.keys(left).length) rest(file, task, left)
+      }
+    }
+    // Other files were never applied by the original either.
+  }
+  if (Object.keys(extra).length) values.routinePatch = JSON.stringify(extra, null, 2)
+  return values
+}
+
+/** Original AUTO-MAS OkNtePlanConfig → a MASC plan (docs/contracts/plans.md §2.9). */
+export function legacyPlan(config: Input, now = new Date()): PlanBody | undefined {
+  const info = legacyObject(config.Info)
+  const slot = (group: unknown): PlanSlot | undefined => {
+    const account = legacySlotValues(group)
+    return Object.keys(account).length ? { account } : undefined
+  }
+  const name = typeof info.Name === 'string' && info.Name.trim() ? info.Name.trim() : undefined
+  const body = (cycle: PlanBody['cycle'], base: PlanSlot | undefined, days: Record<string, PlanSlot | undefined>): PlanBody => ({
+    ...(name ? { name } : {}), cycle, base: base ?? {},
+    days: Object.fromEntries(Object.entries(days).filter((entry): entry is [string, PlanSlot] => Boolean(entry[1]))), dates: {},
+  })
+  const mode = info.Mode ?? 'Weekly'
+  if (mode === 'ALL') return body({ kind: 'fixed' }, slot(config.ALL), {})
+  if (mode === 'Weekly') return body({ kind: 'weekly' }, undefined, Object.fromEntries(legacyWeekdays.map((day, index) => [String(index), slot(config[day])])))
+  if (mode !== 'Rotate') return undefined
+  const length = Number(info.RotateDays ?? 7)
+  if (!Number.isInteger(length) || length < 1 || length > 31) return undefined
+  // A one-day rotation is the same every day.
+  if (length === 1) return body({ kind: 'fixed' }, slot(config.Day1), {})
+  return body({ kind: 'rotate', length, anchor: anchorFromOrdinal(length, gameDay(oknteClock, now)) }, undefined,
+    Object.fromEntries(Array.from({ length }, (_, index) => [String(index + 1), slot(config[`Day${index + 1}`])])))
+}
+
 export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
   isolation: { mode: 'managed', idle }, targets,
   exceptions: [{ kind: 'ui.editor', summary: 'OK-NTE 任务配置项由插件自带的编辑器编辑',
-    reason: '配置项按所选的 OK-NTE 原生配置文件动态生成，声明式字段无法预先列出。', scope: ['configPatch'] }],
+    reason: '配置项按所选的 OK-NTE 原生配置文件动态生成，声明式字段无法预先列出。', scope: ['configPatch'] },
+  { kind: 'plan.script-calendar', summary: 'OK-NTE 按本机星期判断异象巡礼的「每周开始运行日」',
+    reason: 'OK-NTE 用本机日期决定异象巡礼本周从哪天开始，MASC 无法关闭；覆写了该项时，游戏日仍是周日而本机已是周一的那段时间会改写为周一，与游戏日对齐。',
+    scope: ['DailyRoutineTaskConfigs.json:anomaly_pilgrimage.每周开始运行日'] }],
+  // The game changes days at 05:00 Beijing time.
+  gameClock: oknteClock,
   description: `用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。由 MAS 启动游戏时，请新建桌面游戏配置：启动程序选择 NTELauncher 下的启动器，游戏进程填写 ${gameProcess}，「就绪后等待」建议设为 60 秒；MAS 会先关闭常驻启动器，再带 /autoplay 静默拉起。`,
   hostedAccountFields: ['taskIndex'],
   scriptFields: [
@@ -139,9 +259,9 @@ export const oknte: AdapterSpec = {
     { key: 'exitOnFinish', label: '任务结束后关闭游戏并退出', kind: 'boolean', default: true },
     { key: 'configBase', label: '配置来源', kind: 'select', default: 'native', options: configBases.map(([value, label]) => ({ value, label })),
       hint: '共享或独立副本在运行前临时放入 OK-NTE 配置目录，运行后还原原生配置；副本在托管详情中编辑。' },
-    { key: 'okntePlan', label: '计划表（按天覆写日常配置）', kind: 'select',
-      options: [{ value: '', label: '不使用计划表' }], source: 'oknte.plans', hint: '留空则不覆写。按北京时间 05:00 切日。' },
+    ...staminaFields,
   ],
+  accountSections: [{ title: staminaSection, description: '运行前覆写 OK-NTE 的日常任务配置；留空的项沿用 OK-NTE 配置。可在计划表中按天设置。', collapsed: true }],
   runDefaults: { attempts: 1, idleMinutes: 120 },
   parseTaskLog,
   observeLog: () => observeLog(),
@@ -177,10 +297,13 @@ export const oknte: AdapterSpec = {
     marker('ErrorLog', 'ErrorLogMode', ['connected:False|Resolution Error|Timed out waiting for game process|Timed out waiting for launcher process'])
     return out
   },
+  plans: {
+    fromLegacy: (legacy, scope) => scope === 'plan' && legacy.type === 'OkNtePlanConfig' ? legacyPlan(legacy.config) : undefined,
+  },
   validateAccount(_script, account) {
     accountTask(account)
-    const { plan } = accountSettings(account)
-    if (plan && !plans.get(plan)) throw new Error('所选计划表不存在')
+    accountSettings(account)
+    routinePatch(account)
   },
   detailComponents: script => [...oknteEditorComponents(script), ...oknteConfigurationComponents(script), ...nativeConfigurationComponents('oknte', script)],
   prepare: async input => {
