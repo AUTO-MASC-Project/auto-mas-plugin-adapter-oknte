@@ -7,6 +7,7 @@ import type { Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
 import { readNativeConfigurationFile, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
+import type { OptionContext } from '@auto-mas/plugin-sdk/server/option-sources'
 import { requiredText } from '../../shared/game-plugins/native.ts'
 
 const framework = new Set(['_ok.json', 'app launcher.json', 'background audio routing.json', 'devices.json',
@@ -125,15 +126,28 @@ export function registerOkNteEditor(ctx: Context, getSource: (input: Input) => P
       if (!script || script.adapter !== 'oknte') throw new Error('未找到对应的 OK-NTE 托管')
       return getSource(script.adapterConfig as Input ?? {})
     }
-    ui.scope(scope, undefined, {
-      'oknte.native.task-configs': async input => {
-        const { directory } = await source(input)
+    // key, watch and resolve of one query share the resolved native directory of the saved script.
+    const directories = new WeakMap<OptionContext, Promise<string>>()
+    const nativeDirectory = (context: OptionContext) => {
+      let directory = directories.get(context)
+      if (!directory) {
+        if (!context.script) throw new Error('未找到对应的 OK-NTE 托管')
+        directory = getSource(context.script.adapterConfig as Input ?? {}).then(found => found.directory)
+        directories.set(context, directory)
+      }
+      return directory
+    }
+    ui.optionSource(scope, 'oknte.native.task-configs', { adapter: 'oknte',
+      cache: { key: nativeDirectory, watch: async context => [await nativeDirectory(context)] },
+      async resolve(context) {
+        const directory = await nativeDirectory(context)
         const info = await lstat(directory).catch(error => { if (error.code !== 'ENOENT') throw error })
         if (!info) return []
         if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('原生配置目录路径无效')
         return (await readdir(directory, { withFileTypes: true })).filter(entry => entry.isFile() && isTaskFile(entry.name))
           .map(entry => ({ label: entry.name, value: entry.name })).sort((a, b) => a.label.localeCompare(b.label))
-      },
+      } })
+    ui.scope(scope, undefined, {
       'oknte.native.task-fields': async input => {
         const config = selectOkNteConfiguration(await source(input), input)
         if (!config.file) throw new Error('请先选择 OK-NTE 配置文件')

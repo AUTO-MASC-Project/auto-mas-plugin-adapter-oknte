@@ -6,6 +6,7 @@ import { store } from '@auto-mas/plugin-sdk/server/features'
 import type { Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
+import type { OptionContext } from '@auto-mas/plugin-sdk/server/option-sources'
 import { optionalText, requiredText } from '../../shared/game-plugins/native.ts'
 import {
   copyDirectory, listConfigFiles, readConfigFile, routineConfigsFile, routineFile, seedCopy, slotKeys, validatePlanSlot, writeConfigFile,
@@ -104,7 +105,7 @@ export function oknteConfigurationComponents(script: Script): Component[] {
     { type: 'table', title: 'OK-NTE 计划表', query: 'oknte.plan.table',
       columns: [{ key: 'name', label: '名称' }, { key: 'mode', label: '模式' }, { key: 'slots', label: '已设置覆写' }] },
     { type: 'form', title: '编辑计划表（按天覆写日常配置）', action: 'oknte.plan.save', fixed, result: true, fields: [
-      { key: 'planId', label: '计划表', kind: 'select', source: 'oknte.plan.options', hint: '留空则新建。账号在「计划表」中选择后，每次运行按北京时间 05:00 切日选择当天的覆写。' },
+      { key: 'planId', label: '计划表', kind: 'select', options: [{ value: '', label: '新建计划表' }], source: 'oknte.plans', hint: '留空则新建。账号在「计划表」中选择后，每次运行按北京时间 05:00 切日选择当天的覆写。' },
       { key: 'name', label: '计划表名称', maxLength: 60, hint: '新建时必填；留空则保持原名称。' },
       { key: 'mode', label: '计划模式', kind: 'select', options: (Object.keys(modeLabels) as PlanMode[]).map(value => ({ value, label: modeLabels[value] })), default: 'Weekly' },
       { key: 'rotateDays', label: '轮换天数', kind: 'number', default: 7, min: 1, max: 31, step: 1, visibleWhen: { key: 'mode', equals: 'Rotate' } },
@@ -124,7 +125,7 @@ export function oknteConfigurationComponents(script: Script): Component[] {
       { key: 'clear', label: '清除该日期的覆写', kind: 'boolean' },
     ], submitLabel: '保存计划表' },
     { type: 'form', title: '删除计划表', action: 'oknte.plan.delete', fixed, result: true, fields: [
-      { key: 'planId', label: '计划表', kind: 'select', source: 'oknte.plan.options', required: true },
+      { key: 'planId', label: '计划表', kind: 'select', source: 'oknte.plans', required: true },
       { key: 'confirmed', label: '确认删除（已选用它的账号将不再覆写）', kind: 'boolean' }], submitLabel: '删除计划表' },
   ]
 }
@@ -155,16 +156,23 @@ export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
       if (!account || account.scriptId !== found.id) throw new Error('未找到对应账号')
       return copyDirectory(files, { scriptId: found.id, accountId })
     }
-    ui.scope(scope, undefined, {
-      'oknte.config.targets': input => [{ value: 'shared', label: '共享配置副本（配置来源选「共享」的账号共用）' },
-        ...scripts.listAccounts(script(input).id).map(account => ({ value: `account:${account.id}`, label: `独立副本：${account.name}` }))],
-      'oknte.config.files': async input => {
-        const directory = await targetDirectory(input)
+    ui.optionSource(scope, 'oknte.config.targets', { adapter: 'oknte', cache: false,
+      resolve: context => [{ value: 'shared', label: '共享配置副本（配置来源选「共享」的账号共用）' },
+        ...scripts.listAccounts(script(context.values).id).map(account => ({ value: `account:${account.id}`, label: `独立副本：${account.name}` }))] })
+    // The copy and the native folder are both listed: an empty copy is seeded from the native files on first use.
+    const copyFolders = async (context: OptionContext) => [await targetDirectory(context.values), nativeDirectory(context.values)]
+    ui.optionSource(scope, 'oknte.config.files', { adapter: 'oknte',
+      cache: { key: async context => JSON.stringify(await copyFolders(context)), watch: copyFolders },
+      async resolve(context) {
+        const [directory, native] = await copyFolders(context)
         let names = await listConfigFiles(directory, isTaskFile)
-        // An empty copy is created from the native files on first use, so offer those.
-        if (!names.length) names = await listConfigFiles(nativeDirectory(input), isTaskFile)
+        if (!names.length) names = await listConfigFiles(native, isTaskFile)
         return names.map(name => ({ label: name, value: name }))
-      },
+      } })
+    // Only real plans; "不使用计划表" and "新建计划表" are static options of the fields using this source.
+    ui.optionSource(scope, 'oknte.plans', { adapter: 'oknte', cache: false,
+      resolve: () => plans.list().map(plan => ({ value: plan.id, label: plan.name })) })
+    ui.scope(scope, undefined, {
       'oknte.config.fields': async input => {
         const directory = await targetDirectory(input)
         const name = requiredText(input, 'configFile', 'OK-NTE 配置文件')
@@ -172,8 +180,6 @@ export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
         if (!(await listConfigFiles(directory, isTaskFile)).length) await seedCopy(nativeDirectory(input), directory, isTaskFile)
         return oknteFields(await readConfigFile(directory, name))
       },
-      'oknte.plan.choices': () => [{ value: '', label: '不使用计划表' }, ...plans.list().map(plan => ({ value: plan.id, label: plan.name }))],
-      'oknte.plan.options': () => [{ value: '', label: '新建计划表' }, ...plans.list().map(plan => ({ value: plan.id, label: plan.name }))],
       'oknte.plan.table': () => plans.list().map(plan => ({ id: plan.id, name: plan.name,
         mode: modeLabels[plan.mode] + (plan.mode === 'Rotate' ? `（${plan.rotateDays} 天）` : ''), slots: summary(plan) })),
     }, {
