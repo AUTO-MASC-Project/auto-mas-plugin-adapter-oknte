@@ -27,6 +27,9 @@ const defaults: Record<string, Input> = {
 function record(value: unknown): value is Input { return Boolean(value) && typeof value === 'object' && !Array.isArray(value) }
 const forbidden = new Set(['__proto__', 'constructor', 'prototype'])
 
+// Not the SDK's overlay on purpose: the 体力任务 fields already drop empty values in routinePatch(), but the free-form
+// 补充覆写 is raw OK-NTE JSON (also carried over verbatim from original plans), where '' and null are real values, e.g.
+// 轮换起始日期: '' clears the rotation date. overlay would read those as "keep the template" and silently skip them.
 function merge(base: Input, patch: Input): Input {
   const result: Input = { ...base }
   for (const [key, value] of Object.entries(patch)) {
