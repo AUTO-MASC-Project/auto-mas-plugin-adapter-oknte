@@ -242,7 +242,6 @@ export const oknte: AdapterSpec = {
   // The game changes days at 05:00 Beijing time.
   gameClock: oknteClock,
   description: `用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。由 MAS 启动游戏时，请新建桌面游戏配置：启动程序选择 NTELauncher 下的启动器，游戏进程填写 ${gameProcess}，「就绪后等待」建议设为 60 秒；MAS 会先关闭常驻启动器，再带 /autoplay 静默拉起。`,
-  hostedAccountFields: ['taskIndex'],
   scriptFields: [
     executableField('独立本体 ok-nte.exe（同目录有 _internal）'),
     { key: 'extraArgs', label: '额外启动参数', kind: 'textarea', hint: '填写 JSON 字符串数组，每项作为单独的参数追加。' },
@@ -255,13 +254,13 @@ export const oknte: AdapterSpec = {
     { title: markerSection, description: '在内置成功与失败判定之外追加日志匹配。', collapsed: true },
   ] satisfies FormSection[],
   accountFields: [
-    { key: 'taskIndex', label: '本账号执行的任务', kind: 'select', options: tasks.map(({ value, label }) => ({ value, label })), default: '2' },
-    { key: 'exitOnFinish', label: '任务结束后关闭游戏并退出', kind: 'boolean', default: true },
-    { key: 'configBase', label: '配置来源', kind: 'select', default: 'native', options: configBases.map(([value, label]) => ({ value, label })),
+    { key: 'taskIndex', label: '本账号执行的任务', level: 2, kind: 'select', options: tasks.map(({ value, label }) => ({ value, label })), default: '2' },
+    { key: 'exitOnFinish', label: '任务结束后关闭游戏并退出', level: 3, kind: 'boolean', default: true },
+    { key: 'configBase', label: '配置来源', level: 3, kind: 'select', default: 'native', options: configBases.map(([value, label]) => ({ value, label })),
       hint: '共享或独立副本在运行前临时放入 OK-NTE 配置目录，运行后还原原生配置；副本在托管详情中编辑。' },
     ...staminaFields,
   ],
-  accountSections: [{ title: staminaSection, description: '运行前覆写 OK-NTE 的日常任务配置；留空的项沿用 OK-NTE 配置。可在计划表中按天设置。', collapsed: true }],
+  accountSections: [{ title: staminaSection, level: 2, description: '运行前覆写 OK-NTE 的日常任务配置；留空的项沿用 OK-NTE 配置。可在计划表中按天设置。', collapsed: true }],
   runDefaults: { attempts: 1, idleMinutes: 120 },
   parseTaskLog,
   observeLog: () => observeLog(),
