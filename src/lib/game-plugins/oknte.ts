@@ -105,6 +105,7 @@ const idle: IdleCheck = async files => {
  */
 const targets: AdapterTargets = {
   supports: [{ kind: 'pc' }, { kind: 'other', note: '由 OK-NTE 自行启动游戏' }],
+  desktopSession: true,
   // OK-NTE needs the game window; the original waited for it before starting.
   window: () => true,
   // Only `-e` (exitOnFinish) makes OK-NTE quit the game by itself.
