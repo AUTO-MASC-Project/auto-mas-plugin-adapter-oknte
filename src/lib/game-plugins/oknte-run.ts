@@ -82,7 +82,9 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
       // The host puts the native configuration back once the run returns.
       staged?.release()
       // Without a selected game profile the host does not wait for the game (docs/contracts/targets.md §2.10), so the plugin does.
-      if (windows && launch.exitOnFinish && !options.signal.aborted && options.target?.kind !== 'pc') await waitGameExit(options.log)
+      if (windows && launch.exitOnFinish && !options.signal.aborted && options.target?.kind !== 'pc') {
+        await waitGameExit(options.log, script.executionTarget === 'desktop-session' ? 'desktop-session' : 'main')
+      }
     }
   }
 }

@@ -16,17 +16,29 @@ function powershell(script: string, env: Record<string, string>, signal?: AbortS
   }, (error, stdout) => error ? reject(error) : resolve(stdout)))
 }
 
-/** Processes whose image name matches. A path restricts the match to that executable. */
-async function find(name: string, path?: string, signal?: AbortSignal) {
+/** Where a run takes place. The main desktop and the desktop session must not touch each other's launcher or game. */
+export type Place = 'main' | 'desktop-session'
+
+const placeSession = [
+  'if ($env:MAS_DESKTOP) {',
+  "  Add-Type -Namespace Mas -Name Session -MemberDefinition '[DllImport(\"wtsapi32.dll\")] public static extern bool WTSGetChildSessionId(out uint id);'",
+  '  $session = [uint32]::MaxValue',
+  '  if (![Mas.Session]::WTSGetChildSessionId([ref]$session)) { $session = [uint32]::MaxValue }',
+  '} else { $session = (Get-Process -Id $PID).SessionId }',
+]
+
+/** Processes whose image name matches. A path restricts the match to that executable, a place to the processes of that session. */
+async function find(name: string, path?: string, signal?: AbortSignal, place?: Place) {
   const out = await powershell([
+    ...place ? placeSession : [],
     '$name = [System.IO.Path]::GetFileNameWithoutExtension($env:MAS_PROGRAM_NAME)',
-    'Get-Process | Where-Object { $_.ProcessName -eq $name -and (!$env:MAS_PROGRAM_PATH -or !$_.Path -or $_.Path -eq $env:MAS_PROGRAM_PATH) } |',
+    `Get-Process | Where-Object { $_.ProcessName -eq $name -and (!$env:MAS_PROGRAM_PATH -or !$_.Path -or $_.Path -eq $env:MAS_PROGRAM_PATH)${place ? ' -and $_.SessionId -eq $session' : ''} } |`,
     '  ForEach-Object { "$($_.Id) $([int]($_.MainWindowHandle -ne 0))" }',
-  ].join('\n'), { MAS_PROGRAM_NAME: name, MAS_PROGRAM_PATH: path ?? '' }, signal)
+  ].join('\n'), { MAS_PROGRAM_NAME: name, MAS_PROGRAM_PATH: path ?? '', MAS_DESKTOP: place === 'desktop-session' ? '1' : '' }, signal)
   return out.split(/\r?\n/u).map(line => line.trim().split(' ')).filter(parts => parts[0]).map(([id, window]) => ({ id: Number(id), window: window === '1' }))
 }
 
-export async function programRunning(name: string, path?: string, signal?: AbortSignal) { return (await find(name, path, signal)).length > 0 }
+export async function programRunning(name: string, path?: string, signal?: AbortSignal, place?: Place) { return (await find(name, path, signal, place)).length > 0 }
 
 /** Whether any process started from inside `directory` (an OK-NTE install) is running. */
 export async function runningUnder(directory: string, signal?: AbortSignal) {
@@ -37,8 +49,8 @@ export async function runningUnder(directory: string, signal?: AbortSignal) {
   return out.trim().length > 0
 }
 
-export async function stopProgram(name: string, path?: string, signal?: AbortSignal) {
-  const processes = await find(name, path, signal)
+export async function stopProgram(name: string, path?: string, signal?: AbortSignal, place?: Place) {
+  const processes = await find(name, path, signal, place)
   for (const { id } of processes) {
     await new Promise<void>(resolve => execFile('taskkill.exe', ['/PID', String(id), '/T', '/F'], { windowsHide: true, signal }, () => resolve()))
   }
@@ -61,10 +73,10 @@ async function waitUntil(condition: () => Promise<boolean>, timeout: number, sig
  */
 export const gameExitSeconds = 90
 
-export async function waitGameExit(log: (line: string) => void) {
+export async function waitGameExit(log: (line: string) => void, place: Place) {
   const signal = AbortSignal.timeout((gameExitSeconds + 20) * 1000)
   try {
-    const exited = await waitUntil(async () => !(await programRunning(gameProcess, undefined, signal)), gameExitSeconds * 1000, signal, 3000)
+    const exited = await waitUntil(async () => !(await programRunning(gameProcess, undefined, signal, place)), gameExitSeconds * 1000, signal, 3000)
     if (!exited) log('等待游戏退出超时，下一个账号可能复用残留窗口')
   } catch (error) {
     log(`等待游戏退出时出错: ${error instanceof Error ? error.message : String(error)}`)
@@ -90,15 +102,15 @@ export function validateGame(game: { launcher?: string; command?: string; window
 
 /**
  * The launcher is single-instance: a resident one would only raise its old window and ignore /autoplay.
- * Stops every known launcher (and the configured one) and waits until they are gone.
+ * Stops every known launcher (and the configured one) in the run's own session and waits until they are gone.
  */
-export async function stopLaunchers(launcher: string, signal: AbortSignal, log: (line: string) => void) {
+export async function stopLaunchers(launcher: string, signal: AbortSignal, log: (line: string) => void, place: Place) {
   const launcherName = basename(launcher)
   const resident = launcherExes.filter(name => name.toLowerCase() !== launcherName.toLowerCase()).concat(launcherName)
   let found = false
-  for (const name of resident) if (await stopProgram(name, undefined, signal)) found = true
+  for (const name of resident) if (await stopProgram(name, undefined, signal, place)) found = true
   if (!found) return
   log('检测到启动器已在运行，已关闭后重新静默拉起')
-  const gone = await waitUntil(async () => !(await Promise.all(resident.map(name => programRunning(name, undefined, signal)))).some(Boolean), launcherExitTimeout, signal, 1000)
+  const gone = await waitUntil(async () => !(await Promise.all(resident.map(name => programRunning(name, undefined, signal, place)))).some(Boolean), launcherExitTimeout, signal, 1000)
   if (!gone) throw new Error('无法确认启动器已退出，请手动关闭后重试')
 }

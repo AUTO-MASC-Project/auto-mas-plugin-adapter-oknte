@@ -113,7 +113,8 @@ const targets: AdapterTargets = {
   async beforeLaunch(plan, options) {
     if (!plan.game) return
     const launcher = validateGame(plan.game)
-    if (process.platform === 'win32') await stopLaunchers(launcher, options.signal, options.log)
+    const desktop = (options as { executionTarget?: string }).executionTarget === 'desktop-session'
+    if (process.platform === 'win32') await stopLaunchers(launcher, options.signal, options.log, desktop ? 'desktop-session' : 'main')
     const args = plan.game.args ?? []
     return { args: args.some(arg => arg.toLowerCase() === '/autoplay') ? args : ['/autoplay', ...args] }
   },
