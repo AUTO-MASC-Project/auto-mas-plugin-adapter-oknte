@@ -237,9 +237,7 @@ export function legacyPlan(config: Input, now = new Date()): PlanBody | undefine
 export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
   isolation: { mode: 'managed', idle }, targets,
-  exceptions: [{ kind: 'ui.editor', summary: 'OK-NTE 任务配置项由插件自带的编辑器编辑',
-    reason: '配置项按所选的 OK-NTE 原生配置文件动态生成，声明式字段无法预先列出。', scope: ['configPatch'] },
-  { kind: 'plan.script-calendar', summary: 'OK-NTE 按本机星期判断异象巡礼的「每周开始运行日」',
+  exceptions: [{ kind: 'plan.script-calendar', summary: 'OK-NTE 按本机星期判断异象巡礼的「每周开始运行日」',
     reason: 'OK-NTE 用本机日期决定异象巡礼本周从哪天开始，MASC 无法关闭；覆写了该项时，游戏日仍是周日而本机已是周一的那段时间会改写为周一，与游戏日对齐。',
     scope: ['DailyRoutineTaskConfigs.json:anomaly_pilgrimage.每周开始运行日'] }],
   // The game changes days at 05:00 Beijing time.

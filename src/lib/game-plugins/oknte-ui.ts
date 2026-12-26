@@ -7,7 +7,7 @@ import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/s
 import type { OptionContext } from '@auto-mas/plugin-sdk/server/option-sources'
 import { requiredText } from '../../shared/game-plugins/native.ts'
 import { copyDirectory, listConfigFiles, readConfigFile, seedCopy, writeConfigFile } from './oknte-config.ts'
-import { isTaskFile, oknteFields, okntePatch } from './oknte-settings.ts'
+import { isTaskFile, oknteForm, okntePatch } from './oknte-settings.ts'
 
 export function oknteConfigurationComponents(script: Script): Component[] {
   const fixed = { scriptId: script.id }
@@ -16,7 +16,7 @@ export function oknteConfigurationComponents(script: Script): Component[] {
   const file: Field = { key: 'configFile', label: '任务配置', kind: 'select', source: 'oknte.config.files', sourceBy: 'configTarget', sourceInputs: ['scriptId'], required: true }
   return [
     { type: 'form', title: '编辑 OK-NTE 配置副本', action: 'oknte.config.edit', fixed, result: true, fields: [target, file,
-      { key: 'configPatch', label: '配置项', kind: 'textarea', editor: 'oknte-config-editor', maxLength: 256 * 1024, sourceBy: 'configFile', required: true, hint: '保存只修改所选副本，不改动 OK-NTE 的原生配置。' },
+      { key: 'configPatch', label: '配置项', kind: 'form', form: 'oknte.config.task-form', maxLength: 256 * 1024, sourceBy: 'configFile', sourceInputs: ['configTarget'], required: true, hint: '保存只修改所选副本，不改动 OK-NTE 的原生配置。' },
       { key: 'confirmed', label: '确认保存所选副本', kind: 'boolean' }], submitLabel: '保存配置副本' },
     { type: 'form', title: '用原生配置重置副本', action: 'oknte.config.seed', fixed, result: true, fields: [target,
       { key: 'confirmed', label: '确认用当前原生任务配置覆盖所选副本', kind: 'boolean' }], submitLabel: '重置配置副本' },
@@ -55,15 +55,14 @@ export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
         if (!names.length) names = await listConfigFiles(native, isTaskFile)
         return names.map(name => ({ label: name, value: name }))
       } })
-    ui.scope(scope, undefined, {
-      'oknte.config.fields': async input => {
-        const directory = await targetDirectory(input)
-        const name = requiredText(input, 'configFile', 'OK-NTE 配置文件')
-        if (!isTaskFile(name)) throw new Error('请选择可编辑的 OK-NTE 任务配置')
-        if (!(await listConfigFiles(directory, isTaskFile)).length) await seedCopy(nativeDirectory(input), directory, isTaskFile)
-        return oknteFields(await readConfigFile(directory, name))
-      },
-    }, {
+    ui.formSource(scope, 'oknte.config.task-form', { kind: 'form', load: async input => {
+      const directory = await targetDirectory(input)
+      const name = requiredText(input, 'configFile', 'OK-NTE 配置文件')
+      if (!isTaskFile(name)) throw new Error('请选择可编辑的 OK-NTE 任务配置')
+      if (!(await listConfigFiles(directory, isTaskFile)).length) await seedCopy(nativeDirectory(input), directory, isTaskFile)
+      return oknteForm(await readConfigFile(directory, name))
+    } })
+    ui.scope(scope, undefined, {}, {
       'oknte.config.edit': async input => {
         if (input.confirmed !== true) throw new Error('请确认保存所选配置副本')
         const directory = await targetDirectory(input)
