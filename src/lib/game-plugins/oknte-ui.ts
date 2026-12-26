@@ -33,7 +33,12 @@ export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
       if (!found || found.adapter !== 'oknte') throw new Error('未找到对应的 OK-NTE 托管')
       return found
     }
-    const installRoot = (input: Input) => requiredText(script(input).adapterConfig as Input ?? {}, 'installRoot', 'OK-NTE 目录')
+    const installRoot = (input: Input) => {
+      const { installationId } = script(input)
+      const root = installationId && scripts.installation(installationId)?.path
+      if (!root) throw new Error('请选择 OK-NTE 独立本体（在「脚本程序」页登记）')
+      return root
+    }
     const nativeDirectory = (input: Input) => join(installRoot(input), 'configs')
     // docs/contracts/isolation.md §2.6: an account's copy is locked while it runs, the shared copy while the script runs.
     const assertEditable = (input: Input) => {

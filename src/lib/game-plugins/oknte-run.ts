@@ -6,6 +6,7 @@ import { runObservedProcess } from '../../shared/game-plugins/native.ts'
 import { routineFile, routinePatch, stage } from './oknte-config.ts'
 import { dailyRequirements, dailyTaskIndex, analyzeDaily, fatalLog } from './oknte-log.ts'
 import { programRunning, waitGameExit } from './oknte-game.ts'
+import { withProgram } from './oknte-program.ts'
 
 /** Filled when the plugin's file service is available. */
 export const runtime: { copyDirectory?: (scope: { scriptId: string; accountId?: string }) => Promise<string> } = {}
@@ -22,7 +23,7 @@ const maxCollected = 200_000
 export function oknteRun(build: (config: Input, account: Input) => Promise<Launch>, accountSettings: (account: Input) => Settings): Adapter {
   return async (script: Script, options) => {
     options.signal.throwIfAborted()
-    const config = script.adapterConfig as Input ?? {}
+    const config = await withProgram(script.adapterConfig as Input ?? {}, script.installation)
     const account = script.accountConfig as Input ?? {}
     const launch = await build(config, account)
     const settings = accountSettings(account)

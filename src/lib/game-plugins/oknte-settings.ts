@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Context } from 'cordis'
 import { changesRevision, formChanges, type FieldForm, type FormBlock } from '@auto-mas/plugin-sdk/server/field-forms'
 import type { Script } from '@auto-mas/plugin-sdk/server/execution'
+import type { InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
 import { readNativeConfigurationFile, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
@@ -171,22 +172,21 @@ export function oknteEditorComponents(script: Script): Component[] {
     { key: 'confirmed', label: '确认覆盖所选原生配置', kind: 'boolean' }], submitLabel: '恢复任务配置' }]
 }
 
-export function registerOkNteEditor(ctx: Context, getSource: (input: Input) => Promise<NativeConfigurationSource>) {
+export function registerOkNteEditor(ctx: Context, getSource: (installation: InstallationSnapshot | undefined) => Promise<NativeConfigurationSource>) {
   ctx.inject(['mas.ui', 'mas.scripts'], scope => {
     const ui = scope.get('mas.ui') as UiRegistry
     const scripts = scope.get('mas.scripts') as ScriptManager
     async function source(input: Input) {
       const script = scripts.get(requiredText(input, 'scriptId', '托管 ID'))
       if (!script || script.adapter !== 'oknte') throw new Error('未找到对应的 OK-NTE 托管')
-      return getSource(script.adapterConfig as Input ?? {})
+      return getSource(script.installationId ? scripts.installation(script.installationId) : undefined)
     }
-    // key, watch and resolve of one query share the resolved native directory of the saved script.
+    // key, watch and resolve of one query share the resolved native directory of the script's program.
     const directories = new WeakMap<OptionContext, Promise<string>>()
     const nativeDirectory = (context: OptionContext) => {
       let directory = directories.get(context)
       if (!directory) {
-        if (!context.script) throw new Error('未找到对应的 OK-NTE 托管')
-        directory = getSource(context.script.adapterConfig as Input ?? {}).then(found => found.directory)
+        directory = getSource(context.installation).then(found => found.directory)
         directories.set(context, directory)
       }
       return directory

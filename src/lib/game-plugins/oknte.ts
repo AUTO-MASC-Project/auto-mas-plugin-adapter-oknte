@@ -1,7 +1,8 @@
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import type { InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
 import { textList, type AdapterSpec, type AdapterTargets, type IdleCheck } from '@auto-mas/plugin-sdk/server/adapters'
 import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
-import { executableField, existingPath, prepareExecutable, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
+import { existingPath, requiredText, optionalText, windowsOnly } from '../../shared/game-plugins/native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
 import { gameDay, serverClock } from '@auto-mas/plugin-sdk/server/game-clock'
 import { anchorFromOrdinal, type PlanBody, type PlanSlot } from '@auto-mas/plugin-sdk/server/plans'
@@ -10,6 +11,7 @@ import { oknteConfigurationComponents } from './oknte-ui.ts'
 import { anomalyModes, huntTargets, routineConfigsFile, routineFile, routinePatch, zoneLoops, zoneRewards, zoneTypes } from './oknte-config.ts'
 import { builtinSuccess, defaultFailure, observeLog, parseTaskLog } from './oknte-log.ts'
 import { gameExitSeconds, gameProcess, runningUnder, stopLaunchers, validateGame } from './oknte-game.ts'
+import { oknteKind, oknteProgram, withProgram } from './oknte-program.ts'
 import { oknteRun } from './oknte-run.ts'
 
 const tasks = [
@@ -83,8 +85,8 @@ export async function oknteLaunch(config: Input, account: Input = {}) {
   } }
 }
 
-export async function oknteNativeConfiguration(input: Input, editor: Input = {}): Promise<NativeConfigurationSource> {
-  const { command, installRoot } = await prepareExecutable(input, 'OK-NTE 独立本体', ['ok-nte.exe'])
+export async function oknteNativeConfiguration(_config: Input, editor: Input, installation: Pick<InstallationSnapshot, 'path'> | undefined): Promise<NativeConfigurationSource> {
+  const { command, installRoot } = await oknteProgram(installation)
   await oknteLaunch({ command, installRoot })
   // Standalone config_folder is relative to the same directory as its direct entry.
   return selectOkNteConfiguration({ root: installRoot, directory: join(installRoot, 'configs'), command }, editor)
@@ -236,6 +238,7 @@ export function legacyPlan(config: Input, now = new Date()): PlanBody | undefine
 
 export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
+  installation: { kinds: [oknteKind], required: true },
   isolation: { mode: 'managed', idle }, targets,
   exceptions: [{ kind: 'plan.script-calendar', summary: 'OK-NTE 按本机星期判断异象巡礼的「每周开始运行日」',
     reason: 'OK-NTE 用本机日期决定异象巡礼本周从哪天开始，MASC 无法关闭；覆写了该项时，游戏日仍是周日而本机已是周一的那段时间会改写为周一，与游戏日对齐。',
@@ -244,14 +247,13 @@ export const oknte: AdapterSpec = {
   gameClock: oknteClock,
   description: `用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。由 MAS 启动游戏时，请新建桌面游戏配置：启动程序选择 NTELauncher 下的启动器，游戏进程填写 ${gameProcess}，「就绪后等待」建议设为 60 秒；MAS 会先关闭常驻启动器，再带 /autoplay 静默拉起。`,
   scriptFields: [
-    executableField('独立本体 ok-nte.exe（同目录有 _internal）'),
     { key: 'extraArgs', label: '额外启动参数', kind: 'textarea', hint: '填写 JSON 字符串数组，每项作为单独的参数追加。' },
     { key: 'logPath', label: '日志文件覆盖', kind: 'hostpath', hint: '留空时读取安装目录下的 logs/ok-script.log。' },
     ...markerField('成功日志', 'success'),
     ...markerField('失败日志', 'error'),
   ],
   scriptSections: [
-    { title: '专项配置', description: 'OK-NTE 独立本体的路径、启动参数和日志位置。' },
+    { title: '专项配置', description: 'OK-NTE 独立本体的启动参数和日志位置。' },
     { title: markerSection, description: '在内置成功与失败判定之外追加日志匹配。', collapsed: true },
   ] satisfies FormSection[],
   accountFields: [
@@ -281,8 +283,6 @@ export const oknte: AdapterSpec = {
     }
     const script = obj(data.Script)
     const absolute = (value: string | undefined) => value && /^(?:[a-z]:[\\/]|\\\\|\/)/iu.test(value) ? value : undefined
-    const command = absolute(str(script.ScriptPath))
-    if (command) out.command = command
     const args = str(script.Arguments)
     if (args) out.extraArgs = JSON.stringify(args.split(/\s+/u).filter(Boolean))
     const log = absolute(str(script.LogPath))
@@ -306,13 +306,13 @@ export const oknte: AdapterSpec = {
     routinePatch(account)
   },
   detailComponents: script => [...oknteEditorComponents(script), ...oknteConfigurationComponents(script), ...nativeConfigurationComponents('oknte', script)],
-  prepare: async input => {
-    const paths = await prepareExecutable(input, 'OK-NTE 独立本体', ['ok-nte.exe'])
-    const config = { ...input, ...paths, extraArgs: textList(input.extraArgs) }
-    await oknteLaunch(config)
+  prepare: async (input, _previous, context) => {
+    const config = { ...input, extraArgs: textList(input.extraArgs) }
+    await oknteLaunch(await withProgram(config, context?.installation))
     return config
   },
-  validateRun(script) {
+  async validateRun(script) {
+    await oknteProgram(script.installation)
     const target = script.target
     if (target?.kind === 'pc' && target.game) validateGame(target.game)
   },
