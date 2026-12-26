@@ -5,7 +5,7 @@ import type { Runner, Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
 import type { OptionContext } from '@auto-mas/plugin-sdk/server/option-sources'
-import { requiredText } from '../../shared/game-plugins/native.ts'
+import { requiredText } from '@auto-mas/plugin-sdk/server/native-program'
 import { copyDirectory, listConfigFiles, readConfigFile, seedCopy, writeConfigFile } from './oknte-config.ts'
 import { isTaskFile, oknteForm, okntePatch } from './oknte-settings.ts'
 

@@ -9,7 +9,7 @@ import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
 import { readNativeConfigurationFile, type NativeConfigurationSource } from '@auto-mas/plugin-sdk/server/native-config'
 import type { OptionContext } from '@auto-mas/plugin-sdk/server/option-sources'
-import { requiredText } from '../../shared/game-plugins/native.ts'
+import { requiredText } from '@auto-mas/plugin-sdk/server/native-program'
 
 const framework = new Set(['_ok.json', 'app launcher.json', 'background audio routing.json', 'devices.json',
   'log_window.json', 'main_window.json', 'mcp server.json', 'notification.json', 'schedule_tasks_cache.json',

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { Adapter, Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
-import { runObservedProcess } from '../../shared/game-plugins/native.ts'
+import { runObservedProcess } from '@auto-mas/plugin-sdk/server/native-program'
 import { routineFile, routinePatch, stage } from './oknte-config.ts'
 import { dailyRequirements, dailyTaskIndex, analyzeDaily, fatalLog } from './oknte-log.ts'
 import { programRunning, waitGameExit } from './oknte-game.ts'
@@ -66,7 +66,7 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
           if (processError) throw processError
           if (!success) throw new Error('上游日志未报告完成，请查看上游配置与本次运行日志')
         },
-      }, logs.closeOnCompletion)
+      }, { closeOnCompletion: logs.closeOnCompletion })
 
       if (launch.task === dailyTaskIndex) {
         let requirements = staged?.requirements

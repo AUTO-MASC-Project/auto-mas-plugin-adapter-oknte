@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { basename, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { windowsOnly } from '../../shared/game-plugins/native.ts'
+import { windowsOnly } from '@auto-mas/plugin-sdk/server/native-program'
 
 // Windows only: every function here throws on other systems. The host launches the game through the launcher (docs/contracts/targets.md); this mirrors the upstream "Autoplay" start mode:
 // the launcher is started fresh with /autoplay and brings the game up itself.

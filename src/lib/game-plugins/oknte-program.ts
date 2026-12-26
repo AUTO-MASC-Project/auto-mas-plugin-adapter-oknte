@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { releaseUpdater, type InstallationProvider, type InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
-import { existingPath } from '../../shared/game-plugins/native.ts'
+import { existingPath } from '@auto-mas/plugin-sdk/server/native-program'
 import { runningUnder } from './oknte-game.ts'
 
 /** OK-NTE 独立本体的脚本程序类型。 */
