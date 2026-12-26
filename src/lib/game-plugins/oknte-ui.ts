@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { Context } from 'cordis'
 import type { PluginFiles } from '@auto-mas/plugin-sdk/server/files'
-import type { Script } from '@auto-mas/plugin-sdk/server/execution'
+import type { Runner, Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Component, Field, Input, UiRegistry } from '@auto-mas/plugin-sdk/server/ui'
 import type { OptionContext } from '@auto-mas/plugin-sdk/server/option-sources'
@@ -24,15 +24,28 @@ export function oknteConfigurationComponents(script: Script): Component[] {
 }
 
 export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
-  ctx.inject(['mas.ui', 'mas.scripts'], scope => {
+  ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner'], scope => {
     const ui = scope.get('mas.ui') as UiRegistry
     const scripts = scope.get('mas.scripts') as ScriptManager
+    const runner = scope.get('mas.runner') as Runner
     const script = (input: Input) => {
       const found = scripts.get(requiredText(input, 'scriptId', '托管 ID'))
       if (!found || found.adapter !== 'oknte') throw new Error('未找到对应的 OK-NTE 托管')
       return found
     }
-    const nativeDirectory = (input: Input) => join(requiredText(script(input).adapterConfig as Input ?? {}, 'installRoot', 'OK-NTE 目录'), 'configs')
+    const installRoot = (input: Input) => requiredText(script(input).adapterConfig as Input ?? {}, 'installRoot', 'OK-NTE 目录')
+    const nativeDirectory = (input: Input) => join(installRoot(input), 'configs')
+    // docs/contracts/isolation.md §2.6: an account's copy is locked while it runs, the shared copy while the script runs.
+    const assertEditable = (input: Input) => {
+      const target = requiredText(input, 'configTarget', '配置副本')
+      return scripts.assertEditable(script(input).id, target.startsWith('account:') ? target.slice(8) : undefined)
+    }
+    // While a run is active the native folder holds swapped-in files, so copying from it takes the installation.
+    const seedFromNative = async (input: Input, directory: string, overwrite = false) => {
+      await assertEditable(input)
+      const release = runner.claimInstallation(installRoot(input))
+      try { return await seedCopy(nativeDirectory(input), directory, isTaskFile, overwrite) } finally { release() }
+    }
     const targetDirectory = async (input: Input) => {
       const found = script(input)
       const target = requiredText(input, 'configTarget', '配置副本')
@@ -59,7 +72,7 @@ export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
       const directory = await targetDirectory(input)
       const name = requiredText(input, 'configFile', 'OK-NTE 配置文件')
       if (!isTaskFile(name)) throw new Error('请选择可编辑的 OK-NTE 任务配置')
-      if (!(await listConfigFiles(directory, isTaskFile)).length) await seedCopy(nativeDirectory(input), directory, isTaskFile)
+      if (!(await listConfigFiles(directory, isTaskFile)).length) await seedFromNative(input, directory)
       return oknteForm(await readConfigFile(directory, name))
     } })
     ui.scope(scope, undefined, {}, {
@@ -68,7 +81,8 @@ export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
         const directory = await targetDirectory(input)
         const name = requiredText(input, 'configFile', 'OK-NTE 配置文件')
         if (!isTaskFile(name)) throw new Error('请选择可编辑的 OK-NTE 任务配置')
-        if (!(await listConfigFiles(directory, isTaskFile)).length) await seedCopy(nativeDirectory(input), directory, isTaskFile)
+        await assertEditable(input)
+        if (!(await listConfigFiles(directory, isTaskFile)).length) await seedFromNative(input, directory)
         const before = await readConfigFile(directory, name)
         const updated = okntePatch(before, input)
         if (updated === before) return { message: '配置副本无变化' }
@@ -78,7 +92,7 @@ export function registerOkNteConfiguration(ctx: Context, files: PluginFiles) {
       'oknte.config.seed': async input => {
         if (input.confirmed !== true) throw new Error('请确认覆盖所选配置副本')
         const directory = await targetDirectory(input)
-        const count = await seedCopy(nativeDirectory(input), directory, isTaskFile, true)
+        const count = await seedFromNative(input, directory, true)
         if (!count) throw new Error('未找到可复制的原生任务配置，请先在 OK-NTE 中保存设置')
         return { message: `已复制 ${count} 个任务配置到副本` }
       },
