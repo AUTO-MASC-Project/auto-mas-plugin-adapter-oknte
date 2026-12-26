@@ -26,10 +26,9 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     const account = script.accountConfig as Input ?? {}
     const launch = await build(config, account)
     const settings = accountSettings(account)
-    const windows = process.platform === 'win32'
     const nativeDir = join(launch.cwd, 'configs')
 
-    if (windows && await programRunning(basename(launch.command), launch.command, options.signal)) {
+    if (await programRunning(basename(launch.command), launch.command, options.signal)) {
       throw new Error('检测到 OK-NTE 已在运行，请先关闭后再试')
     }
 
@@ -82,7 +81,7 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
       // The host puts the native configuration back once the run returns.
       staged?.release()
       // Without a selected game profile the host does not wait for the game (docs/contracts/targets.md §2.10), so the plugin does.
-      if (windows && launch.exitOnFinish && !options.signal.aborted && options.target?.kind !== 'pc') {
+      if (launch.exitOnFinish && !options.signal.aborted && options.target?.kind !== 'pc') {
         await waitGameExit(options.log, script.executionTarget === 'desktop-session' ? 'desktop-session' : 'main')
       }
     }

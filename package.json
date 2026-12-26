@@ -35,8 +35,8 @@
     "hidden": false,
     "category": "adapter",
     "description": {
-      "zh": "通过 OK-NTE 运行异环自动化任务",
-      "en": "Run Neverness to Everness automation tasks with OK-NTE"
+      "zh": "通过 OK-NTE 运行异环自动化任务（仅支持 Windows）",
+      "en": "Run Neverness to Everness automation tasks with OK-NTE (Windows only)"
     }
   },
   "autoMas": {

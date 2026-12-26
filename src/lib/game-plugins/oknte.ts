@@ -92,6 +92,7 @@ export async function oknteNativeConfiguration(input: Input, editor: Input = {})
 
 /** Managed files live in `<install>/configs/`; they are restored only while no program from that install is running. */
 const idle: IdleCheck = async files => {
+  // OK-NTE only runs on Windows, so elsewhere nothing can hold the files.
   if (process.platform !== 'win32') return true
   for (const root of new Set(files.map(file => dirname(dirname(file))))) {
     if (await runningUnder(root)) return `OK-NTE 正在运行（${root}），关闭后再还原配置`
@@ -114,7 +115,7 @@ const targets: AdapterTargets = {
     if (!plan.game) return
     const launcher = validateGame(plan.game)
     const desktop = (options as { executionTarget?: string }).executionTarget === 'desktop-session'
-    if (process.platform === 'win32') await stopLaunchers(launcher, options.signal, options.log, desktop ? 'desktop-session' : 'main')
+    await stopLaunchers(launcher, options.signal, options.log, desktop ? 'desktop-session' : 'main')
     const args = plan.game.args ?? []
     return { args: args.some(arg => arg.toLowerCase() === '/autoplay') ? args : ['/autoplay', ...args] }
   },

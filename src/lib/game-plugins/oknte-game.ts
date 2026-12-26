@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { basename, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { windowsOnly } from '../../shared/game-plugins/native.ts'
 
-// Windows only. The host launches the game through the launcher (docs/contracts/targets.md); this mirrors the upstream "Autoplay" start mode:
+// Windows only: every function here throws on other systems. The host launches the game through the launcher (docs/contracts/targets.md); this mirrors the upstream "Autoplay" start mode:
 // the launcher is started fresh with /autoplay and brings the game up itself.
 // Launching through the launcher UI, forced account switching and maintenance detection depend on screen OCR in the upstream host and are not ported.
 
@@ -10,13 +11,15 @@ export const gameProcess = 'HTGame.exe'
 export const launcherExes = ['NTEGame.exe', 'NTEGlobalGame.exe', 'NTETWGame.exe', 'NTEGlobalLauncher.exe']
 const launcherExitTimeout = 15_000
 
-function powershell(script: string, env: Record<string, string>, signal?: AbortSignal) {
+async function powershell(script: string, env: Record<string, string>, signal?: AbortSignal) {
+  const unavailable = windowsOnly()
+  if (unavailable) throw new Error(unavailable)
   return new Promise<string>((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = "Stop"\n${script}`], {
     env: { ...process.env, ...env }, windowsHide: true, signal, timeout: 15_000,
   }, (error, stdout) => error ? reject(error) : resolve(stdout)))
 }
 
-/** Where a run takes place. The main desktop and the desktop session must not touch each other's launcher or game. */
+/** Where a run takes place. Telling the two apart relies on Windows sessions. The main desktop and the desktop session must not touch each other's launcher or game. */
 export type Place = 'main' | 'desktop-session'
 
 const placeSession = [
