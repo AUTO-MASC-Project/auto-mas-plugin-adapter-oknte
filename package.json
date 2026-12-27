@@ -30,7 +30,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS oknte Cordis component",
+  "description": "MASzuran oknte Cordis component",
   "mas": {
     "hidden": false,
     "category": "adapter",

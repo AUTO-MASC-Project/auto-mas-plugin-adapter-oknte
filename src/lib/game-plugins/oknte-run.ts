@@ -42,7 +42,7 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     let size = 0
     try {
       if (copyId || patch) {
-        if (!options.files) throw new Error('宿主未提供托管文件会话，无法使用配置副本或体力任务覆写，请更新 AUTO-MAS')
+        if (!options.files) throw new Error('宿主未提供托管文件会话，无法使用配置副本或体力任务覆写，请更新 MASzuran')
         if (copyId && !runtime.copyDirectory) throw new Error('宿主未提供插件文件服务，无法使用配置副本')
         staged = await stage(options.files, { nativeDir, copyDir: copyId ? await runtime.copyDirectory!(copyId) : undefined, patch, log: options.log })
       }

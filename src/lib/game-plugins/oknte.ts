@@ -213,7 +213,7 @@ export function legacySlotValues(group: unknown): Input {
   return values
 }
 
-/** Original AUTO-MAS OkNtePlanConfig → a MASC plan (docs/contracts/plans.md §2.9). */
+/** Original AUTO-MAS OkNtePlanConfig → a MASzuran plan (docs/contracts/plans.md §2.9). */
 export function legacyPlan(config: Input, now = new Date()): PlanBody | undefined {
   const info = legacyObject(config.Info)
   const slot = (group: unknown): PlanSlot | undefined => {
@@ -242,11 +242,11 @@ export const oknte: AdapterSpec = {
   installation: { kinds: [oknteKind], required: true },
   isolation: { mode: 'managed', idle }, targets,
   exceptions: [{ kind: 'plan.script-calendar', summary: 'OK-NTE 按本机星期判断异象巡礼的「每周开始运行日」',
-    reason: 'OK-NTE 用本机日期决定异象巡礼本周从哪天开始，MASC 无法关闭；覆写了该项时，游戏日仍是周日而本机已是周一的那段时间会改写为周一，与游戏日对齐。',
+    reason: 'OK-NTE 用本机日期决定异象巡礼本周从哪天开始，MASzuran 无法关闭；覆写了该项时，游戏日仍是周日而本机已是周一的那段时间会改写为周一，与游戏日对齐。',
     scope: ['DailyRoutineTaskConfigs.json:anomaly_pilgrimage.每周开始运行日'] }],
   // The game changes days at 05:00 Beijing time.
   gameClock: oknteClock,
-  description: `用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。由 MAS 启动游戏时，请新建桌面游戏配置：启动程序选择 NTELauncher 下的启动器，游戏进程填写 ${gameProcess}，「就绪后等待」建议设为 60 秒；MAS 会先关闭常驻启动器，再带 /autoplay 静默拉起。`,
+  description: `用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。由 MASzuran 启动游戏时，请新建桌面游戏配置：启动程序选择 NTELauncher 下的启动器，游戏进程填写 ${gameProcess}，「就绪后等待」建议设为 60 秒；MASzuran 会先关闭常驻启动器，再带 /autoplay 静默拉起。`,
   scriptFields: [
     { key: 'extraArgs', label: '额外启动参数', kind: 'textarea', hint: '填写 JSON 字符串数组，每项作为单独的参数追加。' },
     { key: 'logPath', label: '日志文件覆盖', kind: 'hostpath', hint: '留空时读取安装目录下的 logs/ok-script.log。' },
