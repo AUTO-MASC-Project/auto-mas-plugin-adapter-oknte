@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import type { Adapter, Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
-import { runObservedProcess } from '@auto-mas/plugin-sdk/server/native-program'
+import { closeRunningPrograms, runObservedProcess } from '@auto-mas/plugin-sdk/server/native-program'
 import { routineFile, routinePatch, stage } from './oknte-config.ts'
 import { dailyRequirements, dailyTaskIndex, analyzeDaily, fatalLog } from './oknte-log.ts'
-import { programRunning, waitGameExit } from './oknte-game.ts'
+import { waitGameExit } from './oknte-game.ts'
 import { withProgram } from './oknte-program.ts'
 
 /** Filled when the plugin's file service is available. */
@@ -29,9 +29,7 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     const settings = accountSettings(account)
     const nativeDir = join(launch.cwd, 'configs')
 
-    if (await programRunning(basename(launch.command), launch.command, options.signal)) {
-      throw new Error('检测到 OK-NTE 已在运行，请先关闭后再试')
-    }
+    await closeRunningPrograms([launch.command], { signal: options.signal, log: options.log, executionTarget: script.executionTarget })
 
     // Account values already carry today's plan (docs/contracts/plans.md §2.6).
     const patch = routinePatch(account, script.day)

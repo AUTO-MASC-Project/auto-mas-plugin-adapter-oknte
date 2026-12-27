@@ -97,6 +97,7 @@ export function validateLauncher(path: string | undefined): asserts path is stri
  */
 export function validateGame(game: { launcher?: string; command?: string; windowExecutable?: string }) {
   if (game.launcher === 'starward') throw new Error('异环不支持经 Starward 启动，请将游戏配置的启动方式改为可执行文件')
+  if (game.launcher === 'url') throw new Error('异环须由启动器带参数启动，请将游戏配置的启动方式改为可执行文件')
   validateLauncher(game.command)
   const exe = game.windowExecutable?.trim()
   if (!exe || basename(exe.replaceAll('\\', '/')).toLowerCase() !== gameProcess.toLowerCase()) throw new Error('请在异环游戏配置的「游戏进程」中填写 HTGame.exe')
