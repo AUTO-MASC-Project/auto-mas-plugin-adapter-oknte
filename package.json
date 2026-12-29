@@ -30,7 +30,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "MASzuran oknte Cordis component",
+  "description": "MASuzuran oknte Cordis component",
   "mas": {
     "hidden": false,
     "category": "adapter",
