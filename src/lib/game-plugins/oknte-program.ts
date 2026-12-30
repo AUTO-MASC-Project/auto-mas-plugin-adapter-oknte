@@ -31,8 +31,8 @@ async function installedVersion(root: string) {
   return typeof version === 'string' && version.trim() ? version.trim() : undefined
 }
 
-// Mirror酱 lists the standalone body as ok-nte-zip; ok-nte is the older launcher.
-const mirrorchyan = { rid: 'ok-nte-zip' }
+// Windows x64 资源已换成启动器版，不可用来替换独立本体。通用包仍需通过目录校验。
+const mirrorchyan = { rid: 'ok-nte-zip', platform: {} }
 const github = { repository: 'BnanZ0/ok-nte', asset: (name: string) => /^ok-nte-win-x86_64-v.+-body\.zip$/iu.test(name) }
 
 export const oknteProvider: InstallationProvider = {
