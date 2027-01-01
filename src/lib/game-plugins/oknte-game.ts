@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { basename, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { windowsOnly } from '@auto-mas/plugin-sdk/server/native-program'
+import { errorText, type RunLogger } from '@auto-mas/plugin-sdk/server/logging'
 
 // Windows only: every function here throws on other systems. The host launches the game through the launcher (docs/contracts/targets.md); this mirrors the upstream "Autoplay" start mode:
 // the launcher is started fresh with /autoplay and brings the game up itself.
@@ -76,13 +77,13 @@ async function waitUntil(condition: () => Promise<boolean>, timeout: number, sig
  */
 export const gameExitSeconds = 90
 
-export async function waitGameExit(log: (line: string) => void, place: Place) {
+export async function waitGameExit(logger: RunLogger, place: Place) {
   const signal = AbortSignal.timeout((gameExitSeconds + 20) * 1000)
   try {
     const exited = await waitUntil(async () => !(await programRunning(gameProcess, undefined, signal, place)), gameExitSeconds * 1000, signal, 3000)
-    if (!exited) log('等待游戏退出超时，下一个账号可能复用残留窗口')
+    if (!exited) logger.warn('等待游戏退出超时，下一个账号可能复用残留窗口')
   } catch (error) {
-    log(`等待游戏退出时出错: ${error instanceof Error ? error.message : String(error)}`)
+    logger.warn(`等待游戏退出时出错：${errorText(error)}`)
   }
 }
 
@@ -108,13 +109,13 @@ export function validateGame(game: { launcher?: string; command?: string; window
  * The launcher is single-instance: a resident one would only raise its old window and ignore /autoplay.
  * Stops every known launcher (and the configured one) in the run's own session and waits until they are gone.
  */
-export async function stopLaunchers(launcher: string, signal: AbortSignal, log: (line: string) => void, place: Place) {
+export async function stopLaunchers(launcher: string, signal: AbortSignal, logger: RunLogger, place: Place) {
   const launcherName = basename(launcher)
   const resident = launcherExes.filter(name => name.toLowerCase() !== launcherName.toLowerCase()).concat(launcherName)
   let found = false
   for (const name of resident) if (await stopProgram(name, undefined, signal, place)) found = true
   if (!found) return
-  log('检测到启动器已在运行，已关闭后重新静默拉起')
+  logger.info('检测到启动器已在运行，已关闭后重新静默拉起')
   const gone = await waitUntil(async () => !(await Promise.all(resident.map(name => programRunning(name, undefined, signal, place)))).some(Boolean), launcherExitTimeout, signal, 1000)
   if (!gone) throw new Error('无法确认启动器已退出，请手动关闭后重试')
 }

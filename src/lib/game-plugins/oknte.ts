@@ -1,4 +1,5 @@
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { runLogger } from '@auto-mas/plugin-sdk/server/logging'
 import type { InstallationSnapshot } from '@auto-mas/plugin-sdk/server/environment'
 import { textList, type AdapterSpec, type AdapterTargets, type IdleCheck } from '@auto-mas/plugin-sdk/server/adapters'
 import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
@@ -118,7 +119,7 @@ const targets: AdapterTargets = {
     if (!plan.game) return
     const launcher = validateGame(plan.game)
     const desktop = (options as { executionTarget?: string }).executionTarget === 'desktop-session'
-    await stopLaunchers(launcher, options.signal, options.log, desktop ? 'desktop-session' : 'main')
+    await stopLaunchers(launcher, options.signal, runLogger(options), desktop ? 'desktop-session' : 'main')
     const args = plan.game.args ?? []
     return { args: args.some(arg => arg.toLowerCase() === '/autoplay') ? args : ['/autoplay', ...args] }
   },

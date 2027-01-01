@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { Adapter, Script } from '@auto-mas/plugin-sdk/server/execution'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { closeRunningPrograms, runObservedProcess } from '@auto-mas/plugin-sdk/server/native-program'
+import { errorText, runLogger } from '@auto-mas/plugin-sdk/server/logging'
 import { routineFile, routinePatch, stage } from './oknte-config.ts'
 import { dailyRequirements, dailyTaskIndex, analyzeDaily, fatalLog } from './oknte-log.ts'
 import { waitGameExit } from './oknte-game.ts'
@@ -29,7 +30,8 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
     const settings = accountSettings(account)
     const nativeDir = join(launch.cwd, 'configs')
 
-    await closeRunningPrograms([launch.command], { signal: options.signal, log: options.log, executionTarget: script.executionTarget })
+    const logger = runLogger(options)
+    await closeRunningPrograms([launch.command], { signal: options.signal, logger, executionTarget: script.executionTarget })
 
     // Account values already carry today's plan (docs/contracts/plans.md §2.6).
     const patch = routinePatch(account, script.day)
@@ -44,7 +46,7 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
       if (copyId || patch) {
         if (!options.files) throw new Error('宿主未提供托管文件会话，无法使用配置副本或体力任务覆写，请更新 MASuzuran')
         if (copyId && !runtime.copyDirectory) throw new Error('宿主未提供插件文件服务，无法使用配置副本')
-        staged = await stage(options.files, { nativeDir, copyDir: copyId ? await runtime.copyDirectory!(copyId) : undefined, patch, log: options.log })
+        staged = await stage(options.files, { nativeDir, copyDir: copyId ? await runtime.copyDirectory!(copyId) : undefined, patch, logger })
       }
 
       const { logs } = launch
@@ -75,13 +77,13 @@ export function oknteRun(build: (config: Input, account: Input) => Promise<Launc
         const verdict = analyzeDaily(collected.join('\n'), requirements)
         if (verdict.error) throw new Error(verdict.error)
       }
-      await staged?.writeBack().catch(error => options.log(`保存 OK-NTE 配置副本失败: ${error instanceof Error ? error.message : String(error)}`))
+      await staged?.writeBack().catch(error => logger.warn(`保存 OK-NTE 配置副本失败：${errorText(error)}`))
     } finally {
       // The host puts the native configuration back once the run returns.
       staged?.release()
       // Without a selected game profile the host does not wait for the game (docs/contracts/targets.md §2.10), so the plugin does.
       if (launch.exitOnFinish && !options.signal.aborted && options.target?.kind !== 'pc') {
-        await waitGameExit(options.log, script.executionTarget === 'desktop-session' ? 'desktop-session' : 'main')
+        await waitGameExit(logger, script.executionTarget === 'desktop-session' ? 'desktop-session' : 'main')
       }
     }
   }

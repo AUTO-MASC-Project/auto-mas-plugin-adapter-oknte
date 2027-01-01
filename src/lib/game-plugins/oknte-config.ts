@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { ManagedFiles } from '@auto-mas/plugin-sdk/server/adapters'
 import type { PluginFiles } from '@auto-mas/plugin-sdk/server/files'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
+import { type RunLogger } from '@auto-mas/plugin-sdk/server/logging'
 import { dailyRequirements, type DailyRequirements } from './oknte-log.ts'
 
 export type ConfigBase = 'native' | 'shared' | 'independent'
@@ -216,14 +217,14 @@ const held = new Set<string>()
  * copied files are swapped in, the routine overrides are patched on top, and the host puts the originals back when the run ends.
  * `writeBack()` copies what OK-NTE changed during a successful run back into the copy it came from.
  */
-export async function stage(files: ManagedFiles, input: { nativeDir: string; copyDir?: string; patch?: RoutinePatch; log: (line: string) => void }) {
+export async function stage(files: ManagedFiles, input: { nativeDir: string; copyDir?: string; patch?: RoutinePatch; logger: RunLogger }) {
   const key = input.nativeDir.toLowerCase()
   if (held.has(key)) throw new Error('OK-NTE 配置目录正被另一个运行占用')
   held.add(key)
   try {
     if (input.copyDir && !(await listConfigFiles(input.copyDir)).length) {
       const copied = await seedCopy(input.nativeDir, input.copyDir, taskName)
-      if (copied) input.log(`配置副本为空，已从原生配置复制 ${copied} 个文件`)
+      if (copied) input.logger.info(`配置副本为空，已从原生配置复制 ${copied} 个文件`)
     }
     const copied = input.copyDir ? await listConfigFiles(input.copyDir) : []
     for (const name of copied) await files.swap(join(input.nativeDir, name), join(input.copyDir!, name), { saveBack: false })
@@ -240,7 +241,7 @@ export async function stage(files: ManagedFiles, input: { nativeDir: string; cop
     }
     const read = async (name: string) => (await plainFile(join(input.nativeDir, name)))?.toString('utf8')
     const requirements: DailyRequirements = dailyRequirements(await read(routineFile), await read(legacyFile))
-    input.log(`已为本账号应用配置${input.copyDir ? '副本' : ''}${input.patch ? '与体力任务覆写' : ''}（运行结束后还原原生配置）`)
+    input.logger.info(`已为本账号应用配置${input.copyDir ? '副本' : ''}${input.patch ? '与体力任务覆写' : ''}（运行结束后还原原生配置）`)
     return {
       requirements,
       async writeBack() {
